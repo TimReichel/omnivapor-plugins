@@ -2,6 +2,6 @@
   "name": "achievements",
   "common_name": "Achievements",
   "description": "Shows which games are almost complete, what is still missing and how to get it, including hidden achievements.",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "backendType": "lua"
 }

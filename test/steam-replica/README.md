@@ -10,6 +10,8 @@ Steam's files do not belong in the repository. Copy the folder `steamui` from th
     node command.cjs click 'text=Hollow Knight'
     node command.cjs shot /tmp/picture.png
 
+`BIGPICTURE=1` in front of `node lab.mjs` opens Big Picture instead of the desktop window. `command.cjs key` with the arrow keys, Enter, Escape and F1 to F7 then does the same as a controller.
+
 `LANGUAGE=german` in front of `node lab.mjs` makes the plugins speak German. More commands: `ev` (expression in the SharedJSContext), `evw` (in the main window), `type`, `key`, `size`, `log`. `backlog.sh` clicks through the Backlog plugin.
 
 - Quit a running Omnivapor before `up`, otherwise the old one still loads the plugins.

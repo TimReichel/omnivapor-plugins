@@ -46,6 +46,10 @@
     tipFailed: ["Steam did not return any guides.", "Steam hat keine Guides geliefert."],
     openGuide: ["Open guide", "Guide öffnen"],
     searchGuides: ["Search all guides", "In allen Guides suchen"],
+    toGame: ["Show achievements", "Achievements zeigen"],
+    sort: [(by) => `Sort: ${by}`, (by) => `Sortierung: ${by}`],
+    previous: ["Previous filter", "Filter zurück"],
+    next: ["Next filter", "Filter vor"],
     players: [(p) => `${p} of players`, (p) => `${p} der Spieler`],
   };
   const t = (key) => texts[key][language === "german" ? 1 : 0];
@@ -248,7 +252,8 @@
     return tips.filter(Boolean).sort((a, b) => Math.floor(b.score) - Math.floor(a.score) || a.rank - b.rank).slice(0, 3);
   }
 
-  const openWeb = (url) => SteamClient.URL.ExecuteSteamURL(`steam://openurl/${url}`);
+  const openWeb = (url) => (isBig() ? api.Navigation.NavigateToSteamWeb(url) : openInClient(url));
+  const openInClient = (url) => SteamClient.URL.ExecuteSteamURL(`steam://openurl/${url}`);
   const guideUrl = (id) => `https://steamcommunity.com/sharedfiles/filedetails/?id=${id}`;
   const searchUrl = (appid, name) => `https://steamcommunity.com/app/${appid}/guides/${name ? `?searchText=${encodeURIComponent(name)}` : ""}`;
 
@@ -266,6 +271,12 @@
   // Kept when the page is left for a moment.
   const view = { appid: null, scroll: 0, filter: "almost", sort: "percent", text: "", ...saved() };
   view.appid = null;
+
+  // In Big Picture everything has to be reachable with a controller. Steam's Focusable takes care of that.
+  const isBig = () => window.SteamUIStore?.MainInstanceUIMode === api.EUIMode.GamePad && !!api.Focusable;
+  const pad = api.GamepadButton;
+  /** An area with elements to move between. On the desktop, an ordinary element. */
+  const Area = ({ tag = "div", big, children, ...props }) => (isBig() ? h(api.Focusable, { ...props, ...big }, children) : h(tag, props, children));
 
   const CSS = `
 .ach{position:absolute;inset:0;overflow-y:auto;background:var(--rl-ground,#171d25);color:var(--rl-text,#dfe3e6);font-size:14px;line-height:1.45;user-select:text}
@@ -305,10 +316,21 @@
 .ach-tip+.ach-tip{margin-top:16px;padding-top:16px;border-top:1px solid rgba(255,255,255,.1)}
 .ach-tip p{margin:4px 0 8px;white-space:pre-line;overflow-wrap:anywhere}
 .ach-note{padding:36px 0}
+.ach.big{font-size:16px;scroll-padding:110px 0 90px;padding:var(--basicui-header-height,40px) 0 var(--gamepadui-current-footer-height,42px);user-select:none}
+.big .ach-in{max-width:none;padding:16px 36px 40px}
+.big .ach-do{display:inline-block;background:rgba(255,255,255,.08);border-radius:20px;padding:8px 16px;cursor:pointer;white-space:nowrap}
+.big .ach-do.on{background:rgba(255,255,255,.26);color:#fff}
+.big .ach-do.gpfocus{background:#fff;color:#14181d}
+.big .ach-name{font-size:18px}
+.big .ach-game{padding:10px 12px!important;white-space:normal!important}
+.big .ach-game.gpfocus,.big .ach-row.gpfocus{background:rgba(255,255,255,.14)!important;color:inherit}
+.big .ach-row{padding:14px 12px;margin:0 -12px;border-radius:6px}
+.big .ach-tips{margin:4px 0 14px 68px}
 @media (max-width:820px){.ach-in{padding:20px 20px 48px}.ach-game{grid-template-columns:84px minmax(0,1fr) 70px}.ach-game .ach-mid{display:none}.ach-art{width:84px;height:40px}.ach-tools input{margin-left:0;flex:1}}
 `;
 
-  const button = (label, onClick, props) => h("button", { type: "button", onClick, ...props }, label);
+  const button = (label, onClick, props) =>
+    isBig() ? h(api.Focusable, { role: "button", onActivate: onClick, ...props, className: `ach-do ${props?.className ?? ""}` }, label) : h("button", { type: "button", onClick, ...props }, label);
   const Bar = ({ value }) => h("div", { className: "ach-bar" }, h("i", { style: { width: `${Math.max(0, Math.min(100, value))}%` } }));
   const Art = ({ app }) => {
     const [tried, setTried] = useState(0);
@@ -355,37 +377,67 @@
     const shown = all
       .filter((g) => filters[view.filter](g.p) && g.app.display_name.toLowerCase().includes(wanted))
       .sort(sorts[view.sort]);
+    const big = isBig();
+    const names = Object.keys(filters), orders = Object.keys(sorts);
+    const after = (list, now, n) => list[(list.indexOf(now) + n + list.length) % list.length];
+    const labels = { percent: "sortPercent", left: "sortLeft", played: "sortPlayed", name: "sortName" };
+    const focused = shown.some((g) => g.app.appid === view.last) ? view.last : shown[0]?.app.appid;
     const sum = all.reduce((n, g) => n + g.p.unlocked, 0);
     return h(
-      Fragment,
-      null,
+      Area,
+      {
+        big: {
+          onButtonDown: (e) => {
+            const n = { [pad.BUMPER_LEFT]: -1, [pad.BUMPER_RIGHT]: 1 }[e.detail.button];
+            if (!n) return;
+            e.stopPropagation();
+            view.last = null;
+            set({ filter: after(names, view.filter, n) });
+          },
+          onOptionsButton: () => ((view.last = null), set({ sort: after(orders, view.sort, 1) })),
+          onOptionsActionDescription: t("sort")(t(labels[view.sort])),
+          actionDescriptionMap: { [pad.BUMPER_LEFT]: t("previous"), [pad.BUMPER_RIGHT]: t("next") },
+        },
+      },
       h("h1", null, t("title")),
       h("div", { className: "ach-dim ach-num" }, `${sum.toLocaleString(locale())} ${t("unlocked")}, ${t("games")(all.filter((g) => filters.complete(g.p)).length)}`),
       h(
-        "div",
-        { className: "ach-tools" },
-        Object.keys(filters).map((k) =>
+        Area,
+        { className: "ach-tools", big: { "flow-children": "row" } },
+        names.map((k) =>
           button(`${t(k)} ${all.filter((g) => filters[k](g.p)).length}`, () => set({ filter: k }), { key: k, className: view.filter === k ? "on" : "", "aria-pressed": view.filter === k }),
         ),
-        h("input", { type: "search", placeholder: t("search"), "aria-label": t("search"), value: view.text, onChange: (e) => set({ text: e.target.value }) }),
-        h(
+        !big && h("input", { type: "search", placeholder: t("search"), "aria-label": t("search"), value: view.text, onChange: (e) => set({ text: e.target.value }) }),
+        !big && h(
           "select",
           { value: view.sort, "aria-label": t("sortPercent"), onChange: (e) => set({ sort: e.target.value }) },
-          [["percent", "sortPercent"], ["left", "sortLeft"], ["played", "sortPlayed"], ["name", "sortName"]].map(([k, label]) => h("option", { key: k, value: k }, t(label))),
+          Object.entries(labels).map(([k, label]) => h("option", { key: k, value: k }, t(label))),
         ),
       ),
       h("div", { className: "ach-dim", style: { minHeight: 34, paddingTop: 4 } }, busy ? `${t("loading")} …` : view.filter === "almost" ? t("almostHint") : ""),
-      shown.map(({ app, p }) =>
-        h(
-          "button",
-          { key: app.appid, type: "button", className: "ach-game", onClick: () => open(app.appid) },
-          h(Art, { app }),
-          h("div", { className: "ach-name" }, app.display_name),
-          h("div", { className: "ach-mid" }, h(Bar, { value: p.percentage }), h("div", { className: "ach-dim ach-num", style: { marginTop: 4 } }, `${p.unlocked} / ${p.total}`)),
-          h("div", { className: "ach-right ach-num" }, h("div", null, percent(Math.floor(p.percentage))), p.unlocked < p.total && h("div", { className: "ach-dim" }, t("left")(p.total - p.unlocked))),
+      h(
+        Area,
+        // A new list starts at its first game again.
+        { key: `${view.filter} ${view.sort}`, big: { "flow-children": "column" } },
+        shown.map(({ app, p }) =>
+          h(
+            Area,
+            {
+              key: app.appid,
+              tag: "button",
+              className: "ach-game",
+              ...(big ? {} : { type: "button", onClick: () => open(app.appid) }),
+              big: { onActivate: () => open(app.appid), autoFocus: app.appid === focused, onOKActionDescription: t("toGame") },
+            },
+            h(Art, { app }),
+            h("div", { className: "ach-name" }, app.display_name),
+            h("div", { className: "ach-mid" }, h(Bar, { value: p.percentage }), h("div", { className: "ach-dim ach-num", style: { marginTop: 4 } }, `${p.unlocked} / ${p.total}`)),
+            h("div", { className: "ach-right ach-num" }, h("div", null, percent(Math.floor(p.percentage))), p.unlocked < p.total && h("div", { className: "ach-dim" }, t("left")(p.total - p.unlocked))),
+          ),
         ),
+        big && !shown.length && !busy && h(api.Focusable, { className: "ach-dim ach-note", focusable: true, noFocusRing: true, autoFocus: true }, t("none")),
       ),
-      !shown.length && !busy && h("div", { className: "ach-dim ach-note" }, t("none")),
+      !big && !shown.length && !busy && h("div", { className: "ach-dim ach-note" }, t("none")),
       !busy && lost && h("div", { className: "ach-dim", style: { marginTop: 24 } }, t("incomplete"), " ", button(t("retry"), again, { className: "link" })),
     );
   }
@@ -401,8 +453,8 @@
       return () => void (on = false);
     }, [appid, achievement.id]);
     return h(
-      "div",
-      { className: "ach-tips" },
+      Area,
+      { className: "ach-tips", big: { "flow-children": "column" } },
       !state && `${t("searching")} …`,
       state?.tips.map((tip) =>
         h("div", { key: tip.id, className: "ach-tip" }, h("strong", null, tip.title), h("p", null, tip.text), button(t("openGuide"), () => openWeb(guideUrl(tip.id)))),
@@ -412,30 +464,41 @@
     );
   }
 
-  function Row({ appid, a, names, reveal }) {
+  function Row({ appid, a, names, reveal, first }) {
     const [shown, setShown] = useState(false);
     const [tips, setTips] = useState(false);
     const covered = a.hidden && !a.done && !reveal && !shown;
     const day = a.done && a.when ? new Date(a.when * 1000).toLocaleDateString(locale(), { dateStyle: "medium" }) : null;
-    return h(
-      "div",
-      { className: "ach-row" },
+    const big = isBig();
+    const tipsArea = tips && h(Tips, { appid, achievement: a, names });
+    const row = h(
+      Area,
+      {
+        className: "ach-row",
+        big: {
+          focusable: true,
+          autoFocus: first,
+          ...(!a.done && { onActivate: () => setTips(!tips), onOKActionDescription: t(tips ? "close" : "how") }),
+          ...(covered && { onSecondaryButton: () => setShown(true), onSecondaryActionDescription: t("show") }),
+        },
+      },
       h("img", { src: a.image, alt: "", loading: "lazy" }),
       h(
         "div",
         null,
         h("div", { className: "ach-name" }, a.name, a.hidden && h("span", { className: "ach-tag" }, t("hidden"))),
-        covered ? button(t("show"), () => setShown(true), { className: "link" }) : h("div", { className: "ach-dim" }, a.text || t("noText")),
+        covered ? (big ? h("div", { className: "ach-dim" }, "…") : button(t("show"), () => setShown(true), { className: "link" })) : h("div", { className: "ach-dim" }, a.text || t("noText")),
         !a.done && a.goal > 1 && h("div", { className: "ach-count ach-num" }, h(Bar, { value: (100 * a.now) / a.goal }), `${a.now.toLocaleString(locale())} / ${a.goal.toLocaleString(locale())}`),
       ),
       h(
         "div",
         { className: "ach-right" },
-        !a.done && button(t(tips ? "close" : "how"), () => setTips(!tips), { "aria-expanded": tips }),
+        !big && !a.done && button(t(tips ? "close" : "how"), () => setTips(!tips), { "aria-expanded": tips }),
         h("div", { className: "ach-dim ach-num", style: { marginTop: 4 } }, day ?? t("players")(percent(a.rarity))),
       ),
-      tips && h(Tips, { appid, achievement: a, names }),
+      !big && tipsArea,
     );
+    return big ? h(api.Focusable, { "flow-children": "column" }, row, tipsArea) : row;
   }
 
   function Game({ appid, back }) {
@@ -457,12 +520,12 @@
     const names = useMemo(() => list?.map((a) => a.name) ?? [], [list]);
     const open = list?.filter((a) => !a.done).sort((a, b) => b.rarity - a.rarity) ?? [];
     const done = list?.filter((a) => a.done).sort((a, b) => b.when - a.when) ?? [];
-    const rows = (l) => l.map((a) => h(Row, { key: a.id, appid, a, names, reveal }));
+    const rows = (l) => l.map((a) => h(Row, { key: a.id, appid, a, names, reveal, first: a === (open[0] ?? done[0]) }));
     const share = list?.length ? (100 * done.length) / list.length : 0;
     return h(
-      Fragment,
-      null,
-      button(`‹ ${t("back")}`, back),
+      Area,
+      { big: { onCancelButton: back, onCancelActionDescription: t("back") } },
+      !isBig() && button(`‹ ${t("back")}`, back),
       h(
         "div",
         { className: "ach-head" },
@@ -476,8 +539,8 @@
         ),
       ),
       h(
-        "div",
-        { className: "ach-tools" },
+        Area,
+        { className: "ach-tools", big: { "flow-children": "row" } },
         button(t("open"), () => api.Navigation.Navigate(`/library/app/${appid}`)),
         button(t("guides"), () => openWeb(searchUrl(appid))),
         open.some((a) => a.hidden) &&
@@ -497,20 +560,60 @@
       if (box.current) box.current.scrollTop = appid ? 0 : view.scroll;
     }, [appid]);
     const go = (id) => {
-      if (id) view.scroll = box.current?.scrollTop ?? 0;
+      if (id) (view.scroll = box.current?.scrollTop ?? 0), (view.last = id);
       setAppid((view.appid = id));
     };
     return h(
       "div",
-      { className: "ach", ref: box },
+      { className: isBig() ? "ach big" : "ach", ref: box },
       h("style", null, CSS),
       h("div", { className: "ach-in" }, appid ? h(Game, { key: appid, appid, back: () => go(null) }) : h(Games, { open: go })),
     );
   }
 
+  /**
+   * Runs `look` before every element that Steam creates. While Omnivapor redraws parts of Steam, it can put back
+   * an older version of these functions, and the hook is gone. So check now and then whether it is still there.
+   */
+  function watchElements(look) {
+    const runtime = window.SP_JSX_FACTORY, probe = {};
+    let alive = false;
+    const hook = (args) => {
+      if (args[1] === probe) alive = true;
+      else look(args);
+    };
+    const check = () => {
+      for (const f of ["jsx", "jsxs"]) {
+        alive = false;
+        runtime[f]("a", probe);
+        if (!alive) api.beforePatch(runtime, f, hook);
+      }
+    };
+    check();
+    setInterval(check, 500);
+  }
+
+  const TROPHY = h(
+    "svg",
+    { viewBox: "0 0 16 16", width: "100%", height: "100%", fill: "none", stroke: "currentColor", strokeWidth: 1.8, "aria-hidden": true },
+    h("path", { d: "M4.5 2h7v4.5a3.5 3.5 0 0 1-7 0zM4.5 3.5H2v1A2.5 2.5 0 0 0 4.5 7M11.5 3.5H14v1A2.5 2.5 0 0 1 11.5 7M8 10v3.5M5 14h6" }),
+  );
+  /** The Steam menu of Big Picture, with an entry below "Library" that looks and works like the one of the library. */
+  function withBigItem(menu) {
+    const add = (list) => {
+      const at = Array.isArray(list) ? list.findIndex((i) => i?.key === "library") : -1;
+      if (at < 0 || list.some((i) => i?.key === NAME)) return null;
+      const { type, props } = list[at];
+      return [...list.slice(0, at + 1), h(type, { ...props, key: NAME, route: ROUTE, active: "if-within-route", label: t("title"), icon: TROPHY }), ...list.slice(at + 1)];
+    };
+    const { children } = menu;
+    const whole = add(children);
+    if (whole) return { ...menu, children: whole };
+    return Array.isArray(children) ? { ...menu, children: children.map((c) => add(c) ?? c) } : menu;
+  }
+
   /** Adds an entry to the menu below "Library". */
   function addMenuItem() {
-    const runtime = window.SP_JSX_FACTORY;
     const add = (args) => {
       const p = args[1];
       if (p?.title === "Library Supernav" && Array.isArray(p.menuItems) && !p.menuItems.some((i) => i.route === ROUTE)) {
@@ -518,9 +621,9 @@
         const items = [...p.menuItems];
         items.splice(at < 0 ? items.length : at, 0, { name: t("title"), route: ROUTE });
         args[1] = { ...p, menuItems: items };
-      }
+      } else if (p?.role === "menu" && api.Focusable) args[1] = withBigItem(p);
     };
-    for (const f of ["jsx", "jsxs"]) api.beforePatch(runtime, f, add);
+    watchElements(add);
     omnivapor.rerender();
   }
 
