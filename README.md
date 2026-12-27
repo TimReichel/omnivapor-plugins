@@ -4,7 +4,7 @@ Plugins for [Omnivapor](https://github.com/TimReichel/omnivapor) 0.9 or newer:
 
 - [Achievements](plugins/achievements/README.md): shows which games are almost complete and what is still missing.
 - [Backlog](plugins/backlog/README.md): marks games as to play, playing or done, with notes.
-- [Launcher](plugins/launcher/README.md): brings installed games from Epic, Ubisoft, EA, Battlestate, Battle.net and Riot into the Steam library.
+- [Launcher](plugins/launcher/README.md): brings installed games from Epic, Ubisoft, EA, Battlestate, Battle.net and Riot into the Steam library and shows which games need an update.
 - [Recap](plugins/recap/README.md): looks back at a year of playing, with hours by month and game.
 
 The plugins are in English, and in German when Steam is set to German.
