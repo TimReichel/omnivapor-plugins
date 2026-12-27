@@ -1,0 +1,410 @@
+// Backlog: Spiele als „offen“, „dabei“ oder „durch“ markieren, mit eigenen Notizen.
+// Von Hand geschrieben, kein Bauschritt. Läuft im SharedJSContext und zeichnet ins Hauptfenster von Steam.
+const NAME = "backlog";
+const api = window.MILLENNIUM_API;
+
+const icon = (inner) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">${inner}</svg>`;
+const STATES = {
+  offen: { label: "Offen", color: "#6cb4ff", icon: icon('<circle cx="8" cy="8" r="6"/>') },
+  dabei: { label: "Dabei", color: "#f2b63c", icon: icon('<circle cx="8" cy="8" r="6"/><path d="M8 4.5a3.5 3.5 0 0 1 0 7z" fill="currentColor" stroke="none"/>') },
+  durch: { label: "Durch", color: "#74cf7c", icon: icon('<circle cx="8" cy="8" r="7" fill="currentColor" stroke="none"/><path d="M4.8 8.3 7 10.5l4.2-4.6" stroke="#14171b"/>') },
+};
+const NONE = { label: "Nicht markiert", color: "currentColor", icon: icon('<circle cx="8" cy="8" r="6" stroke-dasharray="2.6 2.1"/>') };
+const LIST_ICON = icon('<path d="M2 4h1.6M2 8h1.6M2 12h1.6M6 4h8M6 8h8M6 12h8"/>');
+
+const image = (svg, color) => `url("data:image/svg+xml,${encodeURIComponent(svg.replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" ').replaceAll("currentColor", color))}")`;
+
+const CSS = `
+.bl-item{order:2;cursor:pointer;border-radius:4px}
+.bl-item svg{width:24px;height:24px}
+.bl-item:focus-visible,.bl button:focus-visible,.bl input:focus-visible,.bl textarea:focus-visible,.bl-open:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.bl,.bl *{box-sizing:border-box}
+.bl{position:fixed;z-index:9000;background:#1d2026;color:#e8e9eb;border:1px solid rgba(255,255,255,.12);border-radius:8px;box-shadow:0 12px 40px rgba(0,0,0,.6);font-size:14px;line-height:1.4;-webkit-app-region:no-drag;user-select:none}
+.bl button{font:inherit;color:inherit;background:none;border:0;border-radius:5px;padding:7px 10px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap}
+.bl button:hover{background:rgba(255,255,255,.1)}
+.bl svg{width:16px;height:16px;flex:none}
+.bl input,.bl textarea{font:inherit;color:#fff;background:#111317;border:1px solid rgba(255,255,255,.14);border-radius:5px;padding:8px 10px;width:100%;user-select:text}
+.bl textarea{resize:none;display:block}
+.bl ::placeholder{color:#8d939c}
+.bl-states{display:flex;gap:4px;background:#111317;border-radius:6px;padding:3px}
+.bl-states button{flex:1;padding:6px 8px;color:#a9afb8}
+.bl-states svg{color:var(--c)}
+.bl-states [aria-pressed=true]{background:#343943;color:#fff}
+.bl-pop{width:320px;padding:12px;display:grid;gap:10px}
+.bl-foot{display:flex;justify-content:space-between;align-items:center;min-height:34px;color:#a9afb8}
+.bl-foot button{margin-right:-6px;color:#e8e9eb}
+.bl-back{position:fixed;inset:0;z-index:8999;background:rgba(0,0,0,.55);-webkit-app-region:no-drag}
+.bl-all{inset:0;margin:auto;width:min(860px,calc(100vw - 48px));height:min(720px,calc(100vh - 64px));display:flex;flex-direction:column}
+.bl-head{display:flex;align-items:center;justify-content:space-between;padding:14px 14px 10px 20px}
+.bl-head h2{font-size:20px;font-weight:600;margin:0;color:#fff}
+.bl-tools{display:flex;gap:12px;padding:0 20px 12px;border-bottom:1px solid rgba(255,255,255,.1)}
+.bl-tabs{display:flex;gap:2px;flex:none}
+.bl-tabs button{color:#a9afb8}
+.bl-tabs svg{color:var(--c)}
+.bl-tabs [aria-selected=true]{background:#343943;color:#fff}
+.bl-count{color:#a9afb8;font-variant-numeric:tabular-nums}
+.bl-rows{flex:1;overflow-y:auto;padding:6px 12px 12px}
+.bl-row{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:8px;border-radius:6px}
+.bl-row:hover{background:rgba(255,255,255,.04)}
+.bl-row>img,.bl-row>i{width:32px;height:32px;border-radius:4px;background:#2b3038;display:block}
+.bl .bl-name{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;text-align:left;padding:0;border-radius:3px;font-weight:600;color:#fff}
+.bl .bl-name:hover{background:none;text-decoration:underline}
+.bl-time{color:#a9afb8;font-size:13px}
+.bl-note{grid-column:2/-1}
+.bl .bl-note button{white-space:pre-wrap;overflow-wrap:anywhere;text-align:left;justify-content:start;padding:2px 6px;margin-left:-6px;color:#c9cdd3}
+.bl .bl-note .bl-add{color:#8d939c}
+.bl-empty{padding:48px 20px;text-align:center;color:#a9afb8}
+.bl-bad{color:#ff9d8a}
+.bl-open{display:flex;align-items:center;justify-content:center;width:32px;height:32px;margin-left:4px;flex:none;border-radius:2px;background:rgba(255,255,255,.07);color:#b8bcbf;cursor:pointer}
+.bl-open:hover{background:rgba(255,255,255,.16);color:#fff}
+.bl-open svg{width:18px;height:18px}
+[data-backlog]{position:relative}
+[data-backlog]::after{content:"";position:absolute;right:8px;top:50%;width:12px;height:12px;margin-top:-6px;background:center/contain no-repeat}
+${Object.entries(STATES).map(([k, s]) => `[data-backlog=${k}]::after{background-image:${image(s.icon, s.color)}}`).join("\n")}
+`;
+
+/* ---------- Daten ---------- */
+
+// Je Spiel ein Eintrag: { s: Status, n: Notiz, name: Titel, t: geändert }. Der Schlüssel ist die App-Nummer.
+let entries = {};
+const listeners = new Set();
+let problem = "";
+
+// Antwortet Omnivapor nicht mehr, soll das auffallen statt ewig zu warten.
+const within = (promise, ms = 5000) =>
+  Promise.race([promise, new Promise((_, no) => setTimeout(() => no(new Error("Omnivapor antwortet nicht")), ms))]);
+
+const overview = (id) => window.appStore?.GetAppOverviewByAppID?.(id) ?? null;
+const title = (id) => overview(id)?.display_name || entries[id]?.name || `App ${id}`;
+const changed = () => listeners.forEach((f) => f());
+
+// Speichert nacheinander, damit bei schnellen Änderungen die letzte gewinnt.
+let queue = Promise.resolve();
+function change(id, part) {
+  const old = entries[id] ?? {};
+  const next = { ...old, ...part, name: title(id), t: Date.now() };
+  if ((old.s ?? "") === (next.s ?? "") && (old.n ?? "") === (next.n ?? "")) return;
+  if (!next.s) delete next.s;
+  if (!next.n?.trim()) delete next.n;
+  const keep = next.s || next.n;
+  if (keep) entries[id] = next;
+  else delete entries[id];
+  changed();
+  queue = queue
+    .then(() => within(keep ? api.pluginConfig.set(NAME, String(id), next) : api.pluginConfig.delete(NAME, String(id))))
+    .then(() => (problem = ""), (e) => {
+      console.error("[Backlog] nicht gespeichert:", e);
+      problem = "Nicht gespeichert. Läuft Omnivapor noch?";
+    })
+    .then(changed);
+}
+
+/* ---------- Bausteine ---------- */
+
+function el(doc, tag, props = {}, ...children) {
+  const e = doc.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "html") e.innerHTML = v; // nur für die festen Symbole oben
+    else if (k === "color") e.style.setProperty("--c", v);
+    else if (k === "value") e.value = v;
+    else if (v !== undefined) e.setAttribute(k, v);
+  }
+  e.append(...children);
+  return e;
+}
+
+/** Knopf mit Symbol und Text. */
+function button(doc, svg, text, props) {
+  const b = el(doc, "button", { type: "button", ...props, html: svg });
+  b.append(text);
+  return b;
+}
+
+/** Die drei Status zum Umschalten. Ein Klick auf den aktiven nimmt ihn zurück. */
+function states(doc, id) {
+  const now = entries[id]?.s;
+  return el(doc, "div", { class: "bl-states", role: "group", "aria-label": "Status" },
+    ...Object.entries(STATES).map(([k, s]) =>
+      button(doc, s.icon, s.label, {
+        "data-state": k, color: s.color, "aria-pressed": String(now === k),
+        onclick: () => change(id, { s: entries[id]?.s === k ? "" : k }),
+      })));
+}
+
+/** Notizfeld, das beim Tippen von selbst speichert. */
+function noteField(doc, id, rows) {
+  let timer;
+  const area = el(doc, "textarea", { rows, placeholder: "Notiz, zum Beispiel wo du aufgehört hast", "aria-label": "Notiz", value: entries[id]?.n ?? "" });
+  area.flush = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    change(id, { n: area.value });
+  };
+  area.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(area.flush, 500);
+  });
+  area.addEventListener("blur", area.flush);
+  return area;
+}
+
+// Steam wertet Tasten im ganzen Fenster aus. Was in unseren Feldern getippt wird, soll dort nicht ankommen.
+function guard(node, close) {
+  for (const type of ["keydown", "keyup", "keypress", "wheel", "contextmenu"]) {
+    node.addEventListener(type, (e) => {
+      if (type === "keydown" && e.key === "Escape") close();
+      e.stopPropagation();
+    });
+  }
+  return node;
+}
+
+/* ---------- Hauptfenster ---------- */
+
+function attach(popup) {
+  const win = popup.window, doc = win?.document;
+  if (!doc || win.__backlog) return;
+  win.__backlog = true;
+  doc.head.append(el(doc, "style", { "data-backlog-style": "" }, CSS));
+
+  const find = (key) => api.findClassModule((m) => m[key]) ?? {};
+  const play = find("GameStatsSection"), list = find("GameListEntryContainer"), home = find("CollectionsButton");
+  const missing = [[play, "Spielseite"], [list, "Spieleliste"], [home, "Übersicht-Knopf"]].filter(([m]) => !Object.keys(m).length).map(([, n]) => n);
+  if (missing.length) console.warn("[Backlog] In dieser Steam-Version nicht gefunden:", missing.join(", "));
+
+  const current = () => {
+    const m = /\/library\/app\/(\d+)/.exec(window.MainWindowBrowserManager?.m_lastLocation?.pathname ?? "");
+    return m ? Number(m[1]) : 0;
+  };
+
+  /* Das kleine Fenster unter der Anzeige auf der Spielseite */
+  let pop = null;
+  const closePop = () => {
+    if (!pop) return;
+    const p = pop;
+    pop = null;
+    p.area.flush();
+    p.node.remove();
+    listeners.delete(p.update);
+  };
+  const openPop = (anchor, id) => {
+    closePop();
+    const area = noteField(doc, id, 5);
+    const info = el(doc, "span", { role: "status" });
+    const node = guard(el(doc, "div", { class: "bl bl-pop", role: "dialog", "aria-label": `Backlog: ${title(id)}` }), () => {
+      closePop();
+      anchor.focus();
+    });
+    const update = () => {
+      // Nur umfärben, nicht ersetzen: Sonst ginge ein Klick verloren, der gerade das Notizfeld verlässt.
+      for (const b of node.querySelectorAll("[data-state]")) b.setAttribute("aria-pressed", String(entries[id]?.s === b.dataset.state));
+      info.textContent = problem;
+      info.className = problem ? "bl-bad" : "";
+    };
+    node.append(states(doc, id), area,
+      el(doc, "div", { class: "bl-foot" }, info, el(doc, "button", { type: "button", onclick: () => openAll() }, "Alle anzeigen")));
+    pop = { node, area, id, anchor, update };
+    listeners.add(update);
+    update();
+    doc.body.append(node);
+    const a = anchor.getBoundingClientRect(), r = node.getBoundingClientRect();
+    node.style.left = `${Math.max(8, Math.min(a.left, win.innerWidth - r.width - 8))}px`;
+    node.style.top = `${a.bottom + 8 + r.height > win.innerHeight ? Math.max(8, a.top - r.height - 8) : a.bottom + 8}px`;
+    node.querySelector("button").focus({ preventScroll: true });
+  };
+  doc.addEventListener("pointerdown", (e) => {
+    if (pop && !pop.node.contains(e.target) && !e.target.closest?.(".bl-item")) closePop();
+  }, true);
+
+  /* Übersicht über alle Spiele */
+  let all = null;
+  let tab = "offen";
+  const closeAll = () => {
+    if (!all) return;
+    const a = all;
+    all = null;
+    listeners.delete(a.update);
+    for (const type of ["pointerup", "pointercancel"]) win.removeEventListener(type, a.release, true);
+    a.node.querySelectorAll("textarea").forEach((t) => t.flush());
+    a.node.remove();
+    a.back.remove();
+  };
+  const openAll = () => {
+    closePop();
+    closeAll();
+    let query = "", limit = 100;
+    const back = el(doc, "div", { class: "bl-back", onclick: () => closeAll() });
+    const tabs = el(doc, "div", { class: "bl-tabs", role: "tablist" });
+    const rows = el(doc, "div", { class: "bl-rows" });
+    const info = el(doc, "span", { class: "bl-bad", role: "status" });
+    const search = el(doc, "input", {
+      type: "text", placeholder: "Spiel oder Notiz suchen", "aria-label": "Suchen",
+      oninput: () => { query = search.value.trim().toLocaleLowerCase(); limit = 100; draw(); },
+    });
+    const isGame = (a) => a.app_type === 1 || a.app_type === 1073741824; // Spiele und selbst hinzugefügte
+    const groups = () => {
+      const g = { offen: [], dabei: [], durch: [], ohne: [] };
+      for (const [id, e] of Object.entries(entries)) (g[e.s] ?? g.ohne).push(Number(id));
+      for (const a of window.appStore?.allApps ?? []) if (isGame(a) && !entries[a.appid]) g.ohne.push(a.appid);
+      const by = new Intl.Collator("de", { numeric: true });
+      for (const l of Object.values(g)) l.sort((a, b) => by.compare(title(a), title(b)));
+      return g;
+    };
+    const go = (id) => {
+      closeAll();
+      window.SteamClient.URL.ExecuteSteamURL(`steam://nav/games/details/${overview(id)?.gameid || id}`);
+    };
+    const row = (id) => {
+      const app = overview(id), src = app && window.appStore.GetIconURLForApp?.(app);
+      const pic = src ? el(doc, "img", { src, alt: "", loading: "lazy", onerror: () => pic.replaceWith(el(doc, "i")) }) : el(doc, "i");
+      const hours = (app?.minutes_playtime_forever ?? 0) / 60;
+      const time = !app ? "Nicht in deiner Bibliothek" : hours > 0 ? `${hours.toLocaleString("de", { maximumFractionDigits: hours < 10 ? 1 : 0 })} Std. gespielt` : "Nie gespielt";
+      const text = entries[id]?.n;
+      const note = el(doc, "div", { class: "bl-note" });
+      note.append(el(doc, "button", {
+        type: "button", class: text ? "" : "bl-add",
+        onclick: () => {
+          const area = noteField(doc, id, 3);
+          area.addEventListener("blur", () => setTimeout(() => all && draw()));
+          note.replaceChildren(area);
+          area.focus();
+        },
+      }, text || "Notiz hinzufügen"));
+      return el(doc, "div", { class: "bl-row", "data-app": id }, pic,
+        el(doc, "div", {}, el(doc, "button", { type: "button", class: "bl-name", onclick: () => go(id) }, title(id)), el(doc, "div", { class: "bl-time" }, time)),
+        states(doc, id), note);
+    };
+    // Zwischen Drücken und Loslassen bleibt die Liste stehen, sonst träfe der Klick ins Leere.
+    let pressed = false;
+    const release = () => { if (pressed) { pressed = false; setTimeout(() => all && draw()); } };
+    const draw = () => {
+      info.textContent = problem;
+      if (pressed) return;
+      // Während jemand eine Notiz schreibt, darf die Liste nicht neu entstehen.
+      if (doc.activeElement?.tagName === "TEXTAREA" && rows.contains(doc.activeElement)) return;
+      const g = groups();
+      tabs.replaceChildren(...["offen", "dabei", "durch", "ohne"].map((k) => {
+        const s = STATES[k] ?? { ...NONE, label: "Ohne Status" };
+        const b = button(doc, s.icon, s.label, {
+          role: "tab", "data-tab": k, color: s.color, "aria-selected": String(tab === k),
+          onclick: () => { tab = k; limit = 100; rows.scrollTop = 0; draw(); tabs.querySelector(`[data-tab=${k}]`).focus(); },
+        });
+        b.append(el(doc, "span", { class: "bl-count" }, String(g[k].length)));
+        return b;
+      }));
+      const hits = g[tab].filter((id) => !query || `${title(id)}\n${entries[id]?.n ?? ""}`.toLocaleLowerCase().includes(query));
+      const top = rows.scrollTop;
+      rows.replaceChildren(...hits.slice(0, limit).map(row));
+      if (hits.length > limit) {
+        rows.append(el(doc, "button", { type: "button", onclick: () => { limit += 200; draw(); } }, `Weitere ${hits.length - limit} anzeigen`));
+      }
+      if (!hits.length) {
+        rows.append(el(doc, "div", { class: "bl-empty" }, query ? "Nichts gefunden." : tab === "ohne" ? "Alle Spiele haben einen Status." : `Noch kein Spiel ist „${STATES[tab].label}“. Unter „Ohne Status“ kannst du Spiele einsortieren.`));
+      }
+      rows.scrollTop = top;
+    };
+    const node = guard(el(doc, "div", { class: "bl bl-all", role: "dialog", "aria-modal": "true", "aria-label": "Backlog" },
+      el(doc, "div", { class: "bl-head" }, el(doc, "h2", {}, "Backlog"), info,
+        button(doc, icon('<path d="m3.5 3.5 9 9m0-9-9 9"/>'), "", { "aria-label": "Schließen", onclick: () => closeAll() })),
+      el(doc, "div", { class: "bl-tools" }, tabs, search), rows), () => closeAll());
+    // Beim ersten Mal ist noch nichts markiert, dann hilft nur die Liste ohne Status.
+    if (!Object.values(entries).some((e) => e.s)) tab = "ohne";
+    node.addEventListener("pointerdown", () => { pressed = true; });
+    for (const type of ["pointerup", "pointercancel"]) win.addEventListener(type, release, true);
+    all = { node, back, update: draw, release };
+    listeners.add(draw);
+    doc.body.append(back, node);
+    draw();
+    search.focus();
+  };
+
+  /* Anzeige auf der Spielseite. Steam hat dort zwei Leisten: die normale und eine, die beim Scrollen oben bleibt. */
+  const newItem = () => {
+    const open = () => (pop ? closePop() : openPop(item, current()));
+    const item = el(doc, "div", {
+      class: `bl-item ${play.GameStat}`, role: "button", tabindex: "0", "aria-haspopup": "dialog", onclick: open,
+      onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); open(); } },
+    },
+      el(doc, "div", { class: play.GameStatIcon }),
+      el(doc, "div", { class: play.GameStatRight }, el(doc, "div", { class: play.PlayBarLabel }, "Backlog"), el(doc, "div", { class: play.PlayBarDetailLabel })));
+    return item;
+  };
+  const drawItems = (id) => {
+    if (!play.GameStatsSection) return;
+    const e = entries[id], s = STATES[e?.s] ?? NONE;
+    const key = `${id}|${e?.s ?? ""}|${e?.n ?? ""}`;
+    for (const section of doc.querySelectorAll(`.${play.GameStatsSection}`)) {
+      let item = section.querySelector(":scope > .bl-item");
+      if (!id) {
+        item?.remove();
+        continue;
+      }
+      if (!item) section.append((item = newItem()));
+      if (item.dataset.key === key) continue;
+      item.dataset.key = key;
+      item.children[0].innerHTML = s.icon;
+      item.children[0].style.color = s === NONE ? "" : s.color;
+      item.children[1].children[1].textContent = s.label + (e?.n ? " · Notiz" : "");
+      if (e?.n) item.title = e.n;
+      else item.removeAttribute("title");
+    }
+  };
+
+  /* Zeichen in der Spieleliste. Welches Spiel eine Zeile zeigt, steht nur in Reacts Daten. */
+  const rowApp = (node) => {
+    let f = node[Object.keys(node).find((k) => k.startsWith("__reactFiber$"))];
+    for (let i = 0; f && i < 12; i++, f = f.return) {
+      const id = f.memoizedProps?.appid;
+      if (typeof id === "number") return id;
+    }
+    return 0;
+  };
+  const drawRows = () => {
+    if (!list.GameListEntryContainer) return;
+    for (const node of doc.querySelectorAll(`.${list.GameListEntryContainer}`)) {
+      const s = entries[rowApp(node)]?.s;
+      if (node.dataset.backlog === s) continue;
+      if (s) node.dataset.backlog = s;
+      else delete node.dataset.backlog;
+    }
+  };
+
+  /* Knopf für die Übersicht neben „Startseite“ */
+  const drawOpen = () => {
+    const place = home.CollectionsButton && doc.querySelector(`.${home.CollectionsButton}`);
+    if (!place || place.parentElement.querySelector(":scope > .bl-open")) return;
+    place.after(el(doc, "div", {
+      class: "bl-open", role: "button", tabindex: "0", title: "Backlog", "aria-label": "Backlog", html: LIST_ICON, onclick: () => openAll(),
+      onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); openAll(); } },
+    }));
+  };
+
+  const draw = () => {
+    const id = current();
+    if (pop && (pop.id !== id || !pop.anchor.isConnected)) closePop();
+    drawItems(id);
+    drawRows();
+    drawOpen();
+  };
+  // Steam ändert sein Fenster ständig, deshalb höchstens alle 50 ms nachsehen.
+  let timer;
+  const soon = () => (timer ??= setTimeout(() => { timer = undefined; draw(); }, 50));
+  new win.MutationObserver(soon).observe(doc.body, { childList: true, subtree: true });
+  listeners.add(draw);
+  win.addEventListener("unload", () => { closePop(); listeners.delete(draw); });
+  draw();
+}
+
+async function start() {
+  entries = (await within(api.pluginConfig.getAll(NAME), 15000)) ?? {};
+  const desktop = (p) => (p?.m_strName ?? p?.window?.name ?? "").startsWith("SP Desktop_") && attach(p);
+  for (const p of window.g_PopupManager.GetPopups()) desktop(p);
+  // Beim Anlegen ist das Fenster noch leer, Steam füllt es kurz danach.
+  window.g_PopupManager.AddPopupCreatedCallback((p) => setTimeout(() => desktop(p)));
+}
+
+window.PLUGIN_LIST ??= {};
+window.PLUGIN_LIST[NAME] = { ...window.PLUGIN_LIST[NAME], default: start };
+await start();
+window.PLUGIN_LIST[NAME].__millennium_internal_plugin_name_do_not_use_or_change__ = NAME;

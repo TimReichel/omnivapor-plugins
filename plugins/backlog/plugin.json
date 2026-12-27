@@ -1,0 +1,8 @@
+{
+  "$schema": "https://raw.githubusercontent.com/SteamClientHomebrew/Millennium/main/src/sys/plugin-schema.json",
+  "name": "backlog",
+  "common_name": "Backlog",
+  "description": "Spiele als offen, dabei oder durch markieren, mit eigenen Notizen.",
+  "version": "1.0.0",
+  "useBackend": false
+}

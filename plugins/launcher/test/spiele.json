@@ -1,0 +1,7 @@
+{"games":[
+{"key":"epic:Sugar","launcher":"epic","name":"Rocket League®","dir":"F:\\Spiele\\rocketleague","target":"com.epicgames.launcher://apps/a:b:Sugar?action=launch&silent=true","args":"","icon":"F:\\x.exe","minutes":5},
+{"key":"ubisoft:4553","launcher":"ubisoft","name":"Anno 1800","dir":"F:\\Spiele\\Anno 1800","target":"uplay://launch/4553/0","args":"","icon":"","minutes":5},
+{"key":"battlestate:EFT","launcher":"battlestate","name":"Escape from Tarkov","dir":"S:\\EFT","target":"C:\\BsgLauncher.exe","args":"","icon":"","minutes":15},
+{"key":"battlenet:Fen","launcher":"battlenet","name":"Diablo IV","dir":"S:\\D4","target":"C:\\Battle.net.exe","args":"--exec=\"launch Fen\"","icon":"","minutes":5},
+{"key":"riot:lol","launcher":"riot","name":"League of Legends","dir":"S:\\LoL","target":"C:\\Riot.exe","args":"--launch-product=league_of_legends","icon":"","minutes":5}],
+"away":[],"failed":[],"launchers":{"epic":true,"ubisoft":true,"ea":false,"battlestate":true,"battlenet":true,"riot":true}}
