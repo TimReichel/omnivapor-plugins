@@ -1,17 +1,17 @@
-# Omnivapor-Plugins
+# Omnivapor plugins
 
-Plugins für [Omnivapor](https://github.com/TimReichel/omnivapor), im Millennium-Format:
+Plugins for [Omnivapor](https://github.com/TimReichel/omnivapor) 0.9 or newer:
 
-- [Erfolge](plugins/erfolge/LIESMICH.md): zeigt, welche Spiele fast komplett sind und was noch fehlt.
-- [Backlog](plugins/backlog/LIESMICH.md): markiert Spiele als offen, dabei oder durch, mit Notizen.
-- [Launcher](plugins/launcher/LIESMICH.md): holt installierte Spiele von Epic, Ubisoft, EA, Battlestate, Battle.net und Riot in die Steam-Bibliothek.
+- [Achievements](plugins/achievements/README.md): shows which games are almost complete and what is still missing.
+- [Backlog](plugins/backlog/README.md): marks games as to play, playing or done, with notes.
+- [Launcher](plugins/launcher/README.md): brings installed games from Epic, Ubisoft, EA, Battlestate, Battle.net and Riot into the Steam library.
 
-*Plugins for Omnivapor in Millennium's format: achievements overview, backlog, and games from other launchers in your Steam library. German only for now.*
+The plugins are in English, and in German when Steam is set to German.
 
-## Einbauen
-Den Ordner des Plugins aus `plugins` nach `%APPDATA%\Omnivapor\plugins` kopieren, in Omnivapor auf „Neu laden“ klicken und das Plugin anhaken. Ein Plugin kann Steam steuern und auf Dateien zugreifen.
+## Install
+Copy the folder of the plugin from `plugins` to `%APPDATA%\Omnivapor\plugins`, click "Reload" in Omnivapor and tick the plugin. A plugin can control Steam and access files.
 
-## Testen
-`test/steam-nachbau` öffnet Steams echte Oberfläche ohne Steam. Steams Dateien sind nicht enthalten. Dazu braucht es ein gebautes Omnivapor, gesucht wird es unter `../omnivapor/target/release/omnivapor` oder in `OMNIVAPOR`.
+## Test
+`test/steam-replica` opens Steam's real interface without Steam. Steam's files are not included. It needs a built Omnivapor, which is looked for at `../omnivapor/target/release/omnivapor` or in `OMNIVAPOR`.
 
-MIT-Lizenz, siehe `LICENSE`. Das Projekt gehört nicht zu Valve oder den genannten Launchern.
+MIT license, see `LICENSE`. The project is not affiliated with Valve or the launchers mentioned.

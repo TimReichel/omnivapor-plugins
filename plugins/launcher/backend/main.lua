@@ -1,22 +1,22 @@
--- Sucht die Spiele der anderen Launcher und holt Bilder aus dem Steam-Shop.
+-- Finds the games of the other launchers and gets pictures from the Steam store.
 local json = require("json")
 local utils = require("utils")
 local fs = require("fs")
 local http = require("http")
 local logger = require("logger")
-local millennium = require("millennium")
+local omnivapor = require("omnivapor")
 
 local here = utils.get_backend_path()
 
---- Das Ergebnis der Suche, dazu die Pfade für die Verknüpfungen.
+--- The result of the search, plus the paths for the shortcuts.
 function Games()
-  -- cmd nimmt das äußere Paar Anführungszeichen weg.
-  local out, code = utils.exec('"powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' .. fs.join(here, "suchen.ps1") .. '""')
-  if not out or code ~= 0 then error("Suche fehlgeschlagen: " .. tostring(code)) end
-  -- Das Ergebnis geht als Text durch: Leere Listen kämen aus Lua als leere Objekte zurück.
+  -- cmd removes the outer pair of quotes.
+  local out, code = utils.exec('"powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' .. fs.join(here, "search.ps1") .. '""')
+  if not out or code ~= 0 then error("search failed: " .. tostring(code)) end
+  -- The result is passed on as text: empty lists would come back from Lua as empty objects.
   return json.encode({
     found = utils.trim(out),
-    starter = fs.join(here, "starten.js"),
+    starter = fs.join(here, "start.js"),
     host = fs.join(utils.getenv("SystemRoot") or "C:\\Windows", "System32", "wscript.exe"),
   })
 end
@@ -26,48 +26,64 @@ local function plain(name)
   return (name:lower():gsub("[%s%p]+", ""))
 end
 
--- Nicht mehr im Shop zu finden, die Seite gibt es noch.
+-- No longer found in the store, but the page still exists.
 local known = { rocketleague = 252950 }
 
--- Spiele, die Steam nicht führt. Vom Aufmacher ihrer Webseite kommt auch das Titelbild.
--- logo: Der Name steht schon im Bild. figure: Hier (0 links, 1 rechts) steht eine Figur neben dem Logo.
+-- Games Steam does not have. The cover also comes from the main image of their website.
+-- logo: the name is already in the picture. figure: here (0 left, 1 right) a figure stands next to the logo.
+-- Addresses contain %s where the language goes. The names of links are translated in dist/index.js.
 local others = {
   leagueoflegends = {
-    about = "Zwei Teams aus je fünf Spielern kämpfen auf der Kluft der Beschwörer. Jeder steuert einen Champion mit eigenen Fähigkeiten, gewonnen hat, wer den Nexus des Gegners zerstört.",
-    developers = { "Riot Games" }, released = "2009", site = "https://www.leagueoflegends.com/de-de/", logo = true,
-    links = { { "Webseite", "https://www.leagueoflegends.com/de-de/" }, { "Neuigkeiten und Patchnotes", "https://www.leagueoflegends.com/de-de/news/" } },
+    english = "Two teams of five players each fight on Summoner's Rift. Everyone controls a champion with abilities of their own, and whoever destroys the enemy Nexus wins.",
+    german = "Zwei Teams aus je fünf Spielern kämpfen auf der Kluft der Beschwörer. Jeder steuert einen Champion mit eigenen Fähigkeiten, gewonnen hat, wer den Nexus des Gegners zerstört.",
+    developers = { "Riot Games" }, released = "2009", site = "https://www.leagueoflegends.com/%s/", logo = true,
+    news = { "News and patch notes", "https://www.leagueoflegends.com/%s/news/" },
   },
   teamfighttactics = {
-    about = "Rundenbasierter Auto-Battler im Universum von League of Legends. Acht Spieler stellen Teams aus Champions zusammen, die von selbst gegeneinander kämpfen, bis nur einer übrig ist.",
-    developers = { "Riot Games" }, released = "2019", site = "https://teamfighttactics.leagueoflegends.com/de-de/", logo = true,
-    links = { { "Webseite", "https://teamfighttactics.leagueoflegends.com/de-de/" }, { "Neuigkeiten und Patchnotes", "https://teamfighttactics.leagueoflegends.com/de-de/news/" } },
+    english = "Round-based auto battler in the universe of League of Legends. Eight players put together teams of champions that fight each other on their own until only one is left.",
+    german = "Rundenbasierter Auto-Battler im Universum von League of Legends. Acht Spieler stellen Teams aus Champions zusammen, die von selbst gegeneinander kämpfen, bis nur einer übrig ist.",
+    developers = { "Riot Games" }, released = "2019", site = "https://teamfighttactics.leagueoflegends.com/%s/", logo = true,
+    news = { "News and patch notes", "https://teamfighttactics.leagueoflegends.com/%s/news/" },
   },
   diabloiii = {
-    about = "Action-Rollenspiel und Nachfolger von Diablo II. Allein oder zu viert ziehst du durch Sanktuario, sammelst immer bessere Beute und stellst dich dem Herrn des Schreckens.",
-    developers = { "Blizzard Entertainment" }, released = "2012", site = "https://diablo3.blizzard.com/de-de/",
-    links = { { "Webseite", "https://diablo3.blizzard.com/de-de/" }, { "Neuigkeiten", "https://news.blizzard.com/de-de/feed/diablo-3" } },
+    english = "Action role-playing game and successor to Diablo II. Alone or with up to three others, you travel through Sanctuary, collect ever better loot and face the Lord of Terror.",
+    german = "Action-Rollenspiel und Nachfolger von Diablo II. Allein oder zu viert ziehst du durch Sanktuario, sammelst immer bessere Beute und stellst dich dem Herrn des Schreckens.",
+    developers = { "Blizzard Entertainment" }, released = "2012", site = "https://diablo3.blizzard.com/%s/",
+    news = { "News", "https://news.blizzard.com/%s/feed/diablo-3" },
   },
   escapefromtarkovarena = {
-    about = "Eigenständiger Ableger von Escape from Tarkov. Statt langer Beutezüge gibt es schnelle Gefechte zwischen Spielern in kleinen Arenen, mit denselben Waffen und demselben Schadensmodell.",
+    english = "Standalone spin-off of Escape from Tarkov. Instead of long raids there are quick fights between players in small arenas, with the same weapons and the same damage model.",
+    german = "Eigenständiger Ableger von Escape from Tarkov. Statt langer Beutezüge gibt es schnelle Gefechte zwischen Spielern in kleinen Arenen, mit denselben Waffen und demselben Schadensmodell.",
     developers = { "Battlestate Games" }, site = "https://arena.tarkov.com/", logo = true, figure = 0.79,
-    links = { { "Webseite", "https://arena.tarkov.com/" } },
   },
 }
+
+local function localized_url(url, language)
+  return (url:gsub("%%s", language == "german" and "de-de" or "en-us"))
+end
+
+local function other(name, language)
+  local game = others[plain(name)]
+  if not game then return end
+  local links = { { "Website", localized_url(game.site, language) } }
+  if game.news then links[2] = { game.news[1], localized_url(game.news[2], language) } end
+  return { about = game[language] or game.english, developers = game.developers, released = game.released, links = links }
+end
 
 local function get(url)
   local r, err = http.get(url, { timeout = 15, user_agent = "Mozilla/5.0 Omnivapor-Launcher" })
   if not r then error(err) end
-  if r.status ~= 200 then error("Antwort " .. r.status) end
+  if r.status ~= 200 then error("status " .. r.status) end
   return r.body
 end
 
---- Nummer des Spiels mit genau diesem Namen im Steam-Shop, oder nil.
+--- Number of the game with exactly this name in the Steam store, or nil.
 local ids = {}
 local function appid(name)
   local want = plain(name)
   if others[want] then return end
   if known[want] or ids[want] then return known[want] or ids[want] end
-  local found = json.decode(get("https://store.steampowered.com/api/storesearch/?l=english&cc=DE&term=" .. utils.url_encode(name)))
+  local found = json.decode(get("https://store.steampowered.com/api/storesearch/?l=english&cc=US&term=" .. utils.url_encode(name)))
   for _, item in ipairs(found.items or {}) do
     if item.type == "app" and plain(item.name) == want then
       ids[want] = item.id
@@ -76,14 +92,14 @@ local function appid(name)
   end
 end
 
-local function item(id, request)
-  local ask = json.encode({ ids = { { appid = id } }, context = { language = "german", country_code = "DE" }, data_request = request })
+local function item(id, request, language)
+  local ask = json.encode({ ids = { { appid = id } }, context = { language = language or "english", country_code = language == "german" and "DE" or "US" }, data_request = request })
   return (json.decode(get("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=" .. utils.url_encode(ask))).response.store_items or {})[1] or {}
 end
 
 local ASSETS = "https://shared.steamstatic.com/store_item_assets/"
 
---- Adressen der Bibliotheksbilder, oder "{}" wenn Steam das Spiel nicht führt.
+--- Addresses of the library pictures, or "{}" if Steam does not have the game.
 function Pictures(name)
   local id = appid(name)
   local a = id and item(id, { include_assets = true }).assets
@@ -100,23 +116,23 @@ local function names(list)
   return out
 end
 
--- Texte stehen in einer Liste nach Sprachen: 1 Englisch, 2 Deutsch.
-local function localized(list)
+-- Texts are in a list by language: 1 English, 2 German.
+local function localized(list, language)
   if type(list) ~= "table" then return end
-  for _, i in ipairs({ 2, 1 }) do
+  for _, i in ipairs(language == "german" and { 2, 1 } or { 1 }) do
     if type(list[i]) == "string" and list[i] ~= "" then return list[i] end
   end
 end
 
-local function news(id)
+local function news(id, language)
   local out = {}
-  local found = json.decode(get("https://store.steampowered.com/events/ajaxgetpartnereventspageable/?clan_accountid=0&offset=0&count=4&l=german&appid=" .. id))
+  local found = json.decode(get("https://store.steampowered.com/events/ajaxgetpartnereventspageable/?clan_accountid=0&offset=0&count=4&l=" .. language .. "&appid=" .. id))
   for _, e in ipairs(found.events or {}) do
     local body = e.announcement_body or {}
     local ok, data = pcall(json.decode, e.jsondata or "{}")
     if not ok then data = {} end
-    local picture = localized(data.localized_capsule_image) or localized(data.localized_title_image)
-    local text = localized(data.localized_summary) or localized(data.localized_subtitle)
+    local picture = localized(data.localized_capsule_image, language) or localized(data.localized_title_image, language)
+    local text = localized(data.localized_summary, language) or localized(data.localized_subtitle, language)
     if not text and type(body.body) == "string" then text = body.body:sub(1, 1500):gsub("%[img%].-%[/img%]", " "):gsub("%b[]", " "):gsub("{STEAM_CLAN_IMAGE}%S*", " ") end
     out[#out + 1] = {
       title = e.event_name,
@@ -129,9 +145,10 @@ local function news(id)
   return out
 end
 
--- Für alles andere: Wikipedia, wenn der Artikel genau so heißt und von einem Spiel handelt.
-local function wikipedia(name)
-  for _, w in ipairs({ { "de", "[Ss]piel" }, { "en", "game" } }) do
+-- For everything else: Wikipedia, if the article has exactly this name and is about a game.
+local function wikipedia(name, language)
+  local german, english = { "de", "[Ss]piel" }, { "en", "game" }
+  for _, w in ipairs(language == "german" and { german, english } or { english }) do
     local title = name:gsub("®", ""):gsub("™", ""):gsub(" ", "_")
     local ok, text = pcall(get, "https://" .. w[1] .. ".wikipedia.org/api/rest_v1/page/summary/" .. utils.url_encode(title))
     local page = ok and json.decode(text)
@@ -142,17 +159,17 @@ local function wikipedia(name)
   return {}
 end
 
---- Alles für die Spielseite. Fehlen nur die Neuigkeiten, kommt der Rest trotzdem.
-function Details(name)
+--- Everything for the game page. If only the news are missing, the rest still comes.
+function Details(language, name)
   local id = appid(name)
-  if not id then return json.encode(others[plain(name)] or wikipedia(name)) end
-  local g = item(id, { include_basic_info = true, include_reviews = true, include_release = true, include_screenshots = true, include_tag_count = 8 })
+  if not id then return json.encode(other(name, language) or wikipedia(name, language)) end
+  local g = item(id, { include_basic_info = true, include_reviews = true, include_release = true, include_screenshots = true, include_tag_count = 8 }, language)
   local info, shots, tags = g.basic_info or {}, {}, {}
   for _, s in ipairs((g.screenshots or {}).all_ages_screenshots or {}) do shots[#shots + 1] = ASSETS .. s.filename end
   for _, t in ipairs(g.tags or {}) do tags[#tags + 1] = t.tagid end
   local review = (g.reviews or {}).summary_filtered or {}
-  local ok, list = pcall(news, id)
-  if not ok then logger:warn("Neuigkeiten zu " .. name .. ": " .. tostring(list)) end
+  local ok, list = pcall(news, id, language)
+  if not ok then logger:warn("News about " .. name .. ": " .. tostring(list)) end
   return json.encode({
     about = info.short_description,
     developers = names(info.developers),
@@ -163,30 +180,30 @@ function Details(name)
     tags = tags,
     news = ok and list or nil,
     links = {
-      { "Shopseite", "https://store.steampowered.com/app/" .. id },
-      { "Community-Hub", "https://steamcommunity.com/app/" .. id },
+      { "Store page", "https://store.steampowered.com/app/" .. id },
+      { "Community hub", "https://steamcommunity.com/app/" .. id },
       { "Guides", "https://steamcommunity.com/app/" .. id .. "/guides/" },
     },
   })
 end
 
---- Titelbild von der Webseite eines Spiels, das Steam nicht führt, als { data = Base64, logo, figure }.
-function Cover(name)
+--- Cover from the website of a game that Steam does not have, as { data = Base64, logo, figure }.
+function Cover(language, name)
   local game = others[plain(name)]
   if not game then return "{}" end
-  local url = get(game.site):match('<meta[^>]-property="og:image"[^>]-content="(https://[^"]+)"')
+  local url = get(localized_url(game.site, language)):match('<meta[^>]-property="og:image"[^>]-content="(https://[^"]+)"')
   if not url then return "{}" end
   return json.encode({ data = utils.base64_encode(get((url:gsub("&amp;", "&")))), logo = game.logo, figure = game.figure })
 end
 
---- Ein Bild als { data = Base64 }. Nur von Steams eigenem Bildserver.
--- Blanker Text käme im Browserteil mit Anführungszeichen an, deshalb überall JSON.
+--- A picture as { data = Base64 }. Only from Steam's own image server.
+-- Plain text would arrive with quotes in the browser part, hence JSON everywhere.
 function Picture(url)
-  if not utils.startswith(url, "https://shared.steamstatic.com/") then error("fremde Adresse") end
+  if not utils.startswith(url, "https://shared.steamstatic.com/") then error("address not allowed") end
   return json.encode({ data = utils.base64_encode(get(url)) })
 end
 
---- Eine Symboldatei als { data = Base64 }, für Spiele ohne Bilder bei Steam.
+--- An icon file as { data = Base64 }, for games without pictures at Steam.
 function Icon(path)
   if not path:lower():match("%.ico$") then return "{}" end
   local data = utils.read_file(path)
@@ -194,5 +211,5 @@ function Icon(path)
 end
 
 return {
-  on_load = function() millennium.ready() end,
+  on_load = function() omnivapor.ready() end,
 }

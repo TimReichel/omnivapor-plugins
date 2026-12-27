@@ -1,15 +1,31 @@
-// Backlog: Spiele als „offen“, „dabei“ oder „durch“ markieren, mit eigenen Notizen.
-// Von Hand geschrieben, kein Bauschritt. Läuft im SharedJSContext und zeichnet ins Hauptfenster von Steam.
+// Backlog: mark games as "to play", "playing" or "done", with notes of your own.
+// Written by hand, no build step. Runs in the SharedJSContext and draws into Steam's main window.
 const NAME = "backlog";
-const api = window.MILLENNIUM_API;
+const api = omnivapor.api;
+
+// The texts are in English in the code. Steam in German gets these.
+const GERMAN = {
+  "To play": "Offen", "Playing": "Dabei", "Done": "Durch", "Not marked": "Nicht markiert", "No status": "Ohne Status",
+  "Not saved. Is Omnivapor still running?": "Nicht gespeichert. Läuft Omnivapor noch?",
+  "Status": "Status", "Note": "Notiz", "A note, for example where you stopped": "Notiz, zum Beispiel wo du aufgehört hast",
+  "Show all": "Alle anzeigen", "Search for a game or note": "Spiel oder Notiz suchen", "Search": "Suchen",
+  "Not in your library": "Nicht in deiner Bibliothek", "{} hrs played": "{} Std. gespielt", "Never played": "Nie gespielt",
+  "Add a note": "Notiz hinzufügen", "Show {} more": "Weitere {} anzeigen", "Nothing found.": "Nichts gefunden.",
+  "Every game has a status.": "Alle Spiele haben einen Status.",
+  "No game is marked “{}” yet. You can sort games in under “No status”.": "Noch kein Spiel ist „{}“. Unter „Ohne Status“ kannst du Spiele einsortieren.",
+  "Close": "Schließen",
+};
+let german = false;
+const t = (text, value) => ((german && GERMAN[text]) || text).replace("{}", () => value);
+const locale = () => (german ? "de" : "en");
 
 const icon = (inner) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">${inner}</svg>`;
 const STATES = {
-  offen: { label: "Offen", color: "#6cb4ff", icon: icon('<circle cx="8" cy="8" r="6"/>') },
-  dabei: { label: "Dabei", color: "#f2b63c", icon: icon('<circle cx="8" cy="8" r="6"/><path d="M8 4.5a3.5 3.5 0 0 1 0 7z" fill="currentColor" stroke="none"/>') },
-  durch: { label: "Durch", color: "#74cf7c", icon: icon('<circle cx="8" cy="8" r="7" fill="currentColor" stroke="none"/><path d="M4.8 8.3 7 10.5l4.2-4.6" stroke="#14171b"/>') },
+  open: { label: "To play", color: "#6cb4ff", icon: icon('<circle cx="8" cy="8" r="6"/>') },
+  playing: { label: "Playing", color: "#f2b63c", icon: icon('<circle cx="8" cy="8" r="6"/><path d="M8 4.5a3.5 3.5 0 0 1 0 7z" fill="currentColor" stroke="none"/>') },
+  done: { label: "Done", color: "#74cf7c", icon: icon('<circle cx="8" cy="8" r="7" fill="currentColor" stroke="none"/><path d="M4.8 8.3 7 10.5l4.2-4.6" stroke="#14171b"/>') },
 };
-const NONE = { label: "Nicht markiert", color: "currentColor", icon: icon('<circle cx="8" cy="8" r="6" stroke-dasharray="2.6 2.1"/>') };
+const NONE = { label: "Not marked", color: "currentColor", icon: icon('<circle cx="8" cy="8" r="6" stroke-dasharray="2.6 2.1"/>') };
 const LIST_ICON = icon('<path d="M2 4h1.6M2 8h1.6M2 12h1.6M6 4h8M6 8h8M6 12h8"/>');
 
 const image = (svg, color) => `url("data:image/svg+xml,${encodeURIComponent(svg.replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" ').replaceAll("currentColor", color))}")`;
@@ -63,22 +79,24 @@ const CSS = `
 ${Object.entries(STATES).map(([k, s]) => `[data-backlog=${k}]::after{background-image:${image(s.icon, s.color)}}`).join("\n")}
 `;
 
-/* ---------- Daten ---------- */
+/* ---------- Data ---------- */
 
-// Je Spiel ein Eintrag: { s: Status, n: Notiz, name: Titel, t: geändert }. Der Schlüssel ist die App-Nummer.
+// One entry per game: { s: status, n: note, name: title, t: changed }. The key is the app number.
 let entries = {};
+// Until 1.0, the statuses were stored in German.
+const BEFORE = { offen: "open", dabei: "playing", durch: "done" };
 const listeners = new Set();
 let problem = "";
 
-// Antwortet Omnivapor nicht mehr, soll das auffallen statt ewig zu warten.
+// If Omnivapor stops answering, that should be noticed instead of waiting forever.
 const within = (promise, ms = 5000) =>
-  Promise.race([promise, new Promise((_, no) => setTimeout(() => no(new Error("Omnivapor antwortet nicht")), ms))]);
+  Promise.race([promise, new Promise((_, no) => setTimeout(() => no(new Error("Omnivapor does not answer")), ms))]);
 
 const overview = (id) => window.appStore?.GetAppOverviewByAppID?.(id) ?? null;
 const title = (id) => overview(id)?.display_name || entries[id]?.name || `App ${id}`;
 const changed = () => listeners.forEach((f) => f());
 
-// Speichert nacheinander, damit bei schnellen Änderungen die letzte gewinnt.
+// Saves one after the other, so that the last of several quick changes wins.
 let queue = Promise.resolve();
 function change(id, part) {
   const old = entries[id] ?? {};
@@ -93,19 +111,19 @@ function change(id, part) {
   queue = queue
     .then(() => within(keep ? api.pluginConfig.set(NAME, String(id), next) : api.pluginConfig.delete(NAME, String(id))))
     .then(() => (problem = ""), (e) => {
-      console.error("[Backlog] nicht gespeichert:", e);
-      problem = "Nicht gespeichert. Läuft Omnivapor noch?";
+      console.error("[Backlog] not saved:", e);
+      problem = "Not saved. Is Omnivapor still running?";
     })
     .then(changed);
 }
 
-/* ---------- Bausteine ---------- */
+/* ---------- Building blocks ---------- */
 
 function el(doc, tag, props = {}, ...children) {
   const e = doc.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
     if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
-    else if (k === "html") e.innerHTML = v; // nur für die festen Symbole oben
+    else if (k === "html") e.innerHTML = v; // only for the fixed icons above
     else if (k === "color") e.style.setProperty("--c", v);
     else if (k === "value") e.value = v;
     else if (v !== undefined) e.setAttribute(k, v);
@@ -114,28 +132,28 @@ function el(doc, tag, props = {}, ...children) {
   return e;
 }
 
-/** Knopf mit Symbol und Text. */
+/** Button with an icon and a text. */
 function button(doc, svg, text, props) {
   const b = el(doc, "button", { type: "button", ...props, html: svg });
   b.append(text);
   return b;
 }
 
-/** Die drei Status zum Umschalten. Ein Klick auf den aktiven nimmt ihn zurück. */
+/** The three statuses to switch between. Clicking the active one takes it back. */
 function states(doc, id) {
   const now = entries[id]?.s;
-  return el(doc, "div", { class: "bl-states", role: "group", "aria-label": "Status" },
+  return el(doc, "div", { class: "bl-states", role: "group", "aria-label": t("Status") },
     ...Object.entries(STATES).map(([k, s]) =>
-      button(doc, s.icon, s.label, {
+      button(doc, s.icon, t(s.label), {
         "data-state": k, color: s.color, "aria-pressed": String(now === k),
         onclick: () => change(id, { s: entries[id]?.s === k ? "" : k }),
       })));
 }
 
-/** Notizfeld, das beim Tippen von selbst speichert. */
+/** Note field that saves by itself while typing. */
 function noteField(doc, id, rows) {
   let timer;
-  const area = el(doc, "textarea", { rows, placeholder: "Notiz, zum Beispiel wo du aufgehört hast", "aria-label": "Notiz", value: entries[id]?.n ?? "" });
+  const area = el(doc, "textarea", { rows, placeholder: t("A note, for example where you stopped"), "aria-label": t("Note"), value: entries[id]?.n ?? "" });
   area.flush = () => {
     clearTimeout(timer);
     timer = undefined;
@@ -149,7 +167,7 @@ function noteField(doc, id, rows) {
   return area;
 }
 
-// Steam wertet Tasten im ganzen Fenster aus. Was in unseren Feldern getippt wird, soll dort nicht ankommen.
+// Steam listens for keys in the whole window. What is typed into our fields should not get there.
 function guard(node, close) {
   for (const type of ["keydown", "keyup", "keypress", "wheel", "contextmenu"]) {
     node.addEventListener(type, (e) => {
@@ -160,7 +178,7 @@ function guard(node, close) {
   return node;
 }
 
-/* ---------- Hauptfenster ---------- */
+/* ---------- Main window ---------- */
 
 function attach(popup) {
   const win = popup.window, doc = win?.document;
@@ -170,15 +188,15 @@ function attach(popup) {
 
   const find = (key) => api.findClassModule((m) => m[key]) ?? {};
   const play = find("GameStatsSection"), list = find("GameListEntryContainer"), home = find("CollectionsButton");
-  const missing = [[play, "Spielseite"], [list, "Spieleliste"], [home, "Übersicht-Knopf"]].filter(([m]) => !Object.keys(m).length).map(([, n]) => n);
-  if (missing.length) console.warn("[Backlog] In dieser Steam-Version nicht gefunden:", missing.join(", "));
+  const missing = [[play, "game page"], [list, "game list"], [home, "overview button"]].filter(([m]) => !Object.keys(m).length).map(([, n]) => n);
+  if (missing.length) console.warn("[Backlog] Not found in this Steam version:", missing.join(", "));
 
   const current = () => {
     const m = /\/library\/app\/(\d+)/.exec(window.MainWindowBrowserManager?.m_lastLocation?.pathname ?? "");
     return m ? Number(m[1]) : 0;
   };
 
-  /* Das kleine Fenster unter der Anzeige auf der Spielseite */
+  /* The small window below the display on the game page */
   let pop = null;
   const closePop = () => {
     if (!pop) return;
@@ -197,13 +215,13 @@ function attach(popup) {
       anchor.focus();
     });
     const update = () => {
-      // Nur umfärben, nicht ersetzen: Sonst ginge ein Klick verloren, der gerade das Notizfeld verlässt.
+      // Only recolour, do not replace: otherwise a click that is just leaving the note field would get lost.
       for (const b of node.querySelectorAll("[data-state]")) b.setAttribute("aria-pressed", String(entries[id]?.s === b.dataset.state));
       info.textContent = problem;
       info.className = problem ? "bl-bad" : "";
     };
     node.append(states(doc, id), area,
-      el(doc, "div", { class: "bl-foot" }, info, el(doc, "button", { type: "button", onclick: () => openAll() }, "Alle anzeigen")));
+      el(doc, "div", { class: "bl-foot" }, info, el(doc, "button", { type: "button", onclick: () => openAll() }, t("Show all"))));
     pop = { node, area, id, anchor, update };
     listeners.add(update);
     update();
@@ -217,9 +235,9 @@ function attach(popup) {
     if (pop && !pop.node.contains(e.target) && !e.target.closest?.(".bl-item")) closePop();
   }, true);
 
-  /* Übersicht über alle Spiele */
+  /* Overview of all games */
   let all = null;
-  let tab = "offen";
+  let tab = "open";
   const closeAll = () => {
     if (!all) return;
     const a = all;
@@ -239,15 +257,15 @@ function attach(popup) {
     const rows = el(doc, "div", { class: "bl-rows" });
     const info = el(doc, "span", { class: "bl-bad", role: "status" });
     const search = el(doc, "input", {
-      type: "text", placeholder: "Spiel oder Notiz suchen", "aria-label": "Suchen",
+      type: "text", placeholder: t("Search for a game or note"), "aria-label": t("Search"),
       oninput: () => { query = search.value.trim().toLocaleLowerCase(); limit = 100; draw(); },
     });
-    const isGame = (a) => a.app_type === 1 || a.app_type === 1073741824; // Spiele und selbst hinzugefügte
+    const isGame = (a) => a.app_type === 1 || a.app_type === 1073741824; // games and ones added by hand
     const groups = () => {
-      const g = { offen: [], dabei: [], durch: [], ohne: [] };
-      for (const [id, e] of Object.entries(entries)) (g[e.s] ?? g.ohne).push(Number(id));
-      for (const a of window.appStore?.allApps ?? []) if (isGame(a) && !entries[a.appid]) g.ohne.push(a.appid);
-      const by = new Intl.Collator("de", { numeric: true });
+      const g = { open: [], playing: [], done: [], none: [] };
+      for (const [id, e] of Object.entries(entries)) (g[e.s] ?? g.none).push(Number(id));
+      for (const a of window.appStore?.allApps ?? []) if (isGame(a) && !entries[a.appid]) g.none.push(a.appid);
+      const by = new Intl.Collator(locale(), { numeric: true });
       for (const l of Object.values(g)) l.sort((a, b) => by.compare(title(a), title(b)));
       return g;
     };
@@ -259,7 +277,7 @@ function attach(popup) {
       const app = overview(id), src = app && window.appStore.GetIconURLForApp?.(app);
       const pic = src ? el(doc, "img", { src, alt: "", loading: "lazy", onerror: () => pic.replaceWith(el(doc, "i")) }) : el(doc, "i");
       const hours = (app?.minutes_playtime_forever ?? 0) / 60;
-      const time = !app ? "Nicht in deiner Bibliothek" : hours > 0 ? `${hours.toLocaleString("de", { maximumFractionDigits: hours < 10 ? 1 : 0 })} Std. gespielt` : "Nie gespielt";
+      const time = !app ? t("Not in your library") : hours > 0 ? t("{} hrs played", hours.toLocaleString(locale(), { maximumFractionDigits: hours < 10 ? 1 : 0 })) : t("Never played");
       const text = entries[id]?.n;
       const note = el(doc, "div", { class: "bl-note" });
       note.append(el(doc, "button", {
@@ -270,23 +288,23 @@ function attach(popup) {
           note.replaceChildren(area);
           area.focus();
         },
-      }, text || "Notiz hinzufügen"));
+      }, text || t("Add a note")));
       return el(doc, "div", { class: "bl-row", "data-app": id }, pic,
         el(doc, "div", {}, el(doc, "button", { type: "button", class: "bl-name", onclick: () => go(id) }, title(id)), el(doc, "div", { class: "bl-time" }, time)),
         states(doc, id), note);
     };
-    // Zwischen Drücken und Loslassen bleibt die Liste stehen, sonst träfe der Klick ins Leere.
+    // The list stands still between press and release, otherwise the click would hit nothing.
     let pressed = false;
     const release = () => { if (pressed) { pressed = false; setTimeout(() => all && draw()); } };
     const draw = () => {
       info.textContent = problem;
       if (pressed) return;
-      // Während jemand eine Notiz schreibt, darf die Liste nicht neu entstehen.
+      // The list must not be rebuilt while someone is writing a note.
       if (doc.activeElement?.tagName === "TEXTAREA" && rows.contains(doc.activeElement)) return;
       const g = groups();
-      tabs.replaceChildren(...["offen", "dabei", "durch", "ohne"].map((k) => {
-        const s = STATES[k] ?? { ...NONE, label: "Ohne Status" };
-        const b = button(doc, s.icon, s.label, {
+      tabs.replaceChildren(...["open", "playing", "done", "none"].map((k) => {
+        const s = STATES[k] ?? { ...NONE, label: "No status" };
+        const b = button(doc, s.icon, t(s.label), {
           role: "tab", "data-tab": k, color: s.color, "aria-selected": String(tab === k),
           onclick: () => { tab = k; limit = 100; rows.scrollTop = 0; draw(); tabs.querySelector(`[data-tab=${k}]`).focus(); },
         });
@@ -297,19 +315,19 @@ function attach(popup) {
       const top = rows.scrollTop;
       rows.replaceChildren(...hits.slice(0, limit).map(row));
       if (hits.length > limit) {
-        rows.append(el(doc, "button", { type: "button", onclick: () => { limit += 200; draw(); } }, `Weitere ${hits.length - limit} anzeigen`));
+        rows.append(el(doc, "button", { type: "button", onclick: () => { limit += 200; draw(); } }, t("Show {} more", hits.length - limit)));
       }
       if (!hits.length) {
-        rows.append(el(doc, "div", { class: "bl-empty" }, query ? "Nichts gefunden." : tab === "ohne" ? "Alle Spiele haben einen Status." : `Noch kein Spiel ist „${STATES[tab].label}“. Unter „Ohne Status“ kannst du Spiele einsortieren.`));
+        rows.append(el(doc, "div", { class: "bl-empty" }, query ? t("Nothing found.") : tab === "none" ? t("Every game has a status.") : t("No game is marked “{}” yet. You can sort games in under “No status”.", t(STATES[tab].label))));
       }
       rows.scrollTop = top;
     };
     const node = guard(el(doc, "div", { class: "bl bl-all", role: "dialog", "aria-modal": "true", "aria-label": "Backlog" },
       el(doc, "div", { class: "bl-head" }, el(doc, "h2", {}, "Backlog"), info,
-        button(doc, icon('<path d="m3.5 3.5 9 9m0-9-9 9"/>'), "", { "aria-label": "Schließen", onclick: () => closeAll() })),
+        button(doc, icon('<path d="m3.5 3.5 9 9m0-9-9 9"/>'), "", { "aria-label": t("Close"), onclick: () => closeAll() })),
       el(doc, "div", { class: "bl-tools" }, tabs, search), rows), () => closeAll());
-    // Beim ersten Mal ist noch nichts markiert, dann hilft nur die Liste ohne Status.
-    if (!Object.values(entries).some((e) => e.s)) tab = "ohne";
+    // The first time nothing is marked yet, then only the list without a status helps.
+    if (!Object.values(entries).some((e) => e.s)) tab = "none";
     node.addEventListener("pointerdown", () => { pressed = true; });
     for (const type of ["pointerup", "pointercancel"]) win.addEventListener(type, release, true);
     all = { node, back, update: draw, release };
@@ -319,7 +337,7 @@ function attach(popup) {
     search.focus();
   };
 
-  /* Anzeige auf der Spielseite. Steam hat dort zwei Leisten: die normale und eine, die beim Scrollen oben bleibt. */
+  /* Display on the game page. Steam has two bars there: the normal one and one that stays at the top when scrolling. */
   const newItem = () => {
     const open = () => (pop ? closePop() : openPop(item, current()));
     const item = el(doc, "div", {
@@ -345,13 +363,13 @@ function attach(popup) {
       item.dataset.key = key;
       item.children[0].innerHTML = s.icon;
       item.children[0].style.color = s === NONE ? "" : s.color;
-      item.children[1].children[1].textContent = s.label + (e?.n ? " · Notiz" : "");
+      item.children[1].children[1].textContent = t(s.label) + (e?.n ? ` · ${t("Note")}` : "");
       if (e?.n) item.title = e.n;
       else item.removeAttribute("title");
     }
   };
 
-  /* Zeichen in der Spieleliste. Welches Spiel eine Zeile zeigt, steht nur in Reacts Daten. */
+  /* Marks in the game list. Which game a row shows is only known from React's data. */
   const rowApp = (node) => {
     let f = node[Object.keys(node).find((k) => k.startsWith("__reactFiber$"))];
     for (let i = 0; f && i < 12; i++, f = f.return) {
@@ -370,7 +388,7 @@ function attach(popup) {
     }
   };
 
-  /* Knopf für die Übersicht neben „Startseite“ */
+  /* Button for the overview next to "Home" */
   const drawOpen = () => {
     const place = home.CollectionsButton && doc.querySelector(`.${home.CollectionsButton}`);
     if (!place || place.parentElement.querySelector(":scope > .bl-open")) return;
@@ -387,7 +405,7 @@ function attach(popup) {
     drawRows();
     drawOpen();
   };
-  // Steam ändert sein Fenster ständig, deshalb höchstens alle 50 ms nachsehen.
+  // Steam changes its window all the time, so look at most every 50 ms.
   let timer;
   const soon = () => (timer ??= setTimeout(() => { timer = undefined; draw(); }, 50));
   new win.MutationObserver(soon).observe(doc.body, { childList: true, subtree: true });
@@ -397,14 +415,14 @@ function attach(popup) {
 }
 
 async function start() {
+  german = (await within(window.SteamClient.Settings.GetCurrentLanguage(), 3000).catch(() => "")) === "german";
   entries = (await within(api.pluginConfig.getAll(NAME), 15000)) ?? {};
+  for (const e of Object.values(entries)) e.s = BEFORE[e.s] ?? e.s;
   const desktop = (p) => (p?.m_strName ?? p?.window?.name ?? "").startsWith("SP Desktop_") && attach(p);
   for (const p of window.g_PopupManager.GetPopups()) desktop(p);
-  // Beim Anlegen ist das Fenster noch leer, Steam füllt es kurz danach.
+  // The window is still empty when it is created, Steam fills it shortly after.
   window.g_PopupManager.AddPopupCreatedCallback((p) => setTimeout(() => desktop(p)));
 }
 
-window.PLUGIN_LIST ??= {};
-window.PLUGIN_LIST[NAME] = { ...window.PLUGIN_LIST[NAME], default: start };
 await start();
-window.PLUGIN_LIST[NAME].__millennium_internal_plugin_name_do_not_use_or_change__ = NAME;
+omnivapor.register();

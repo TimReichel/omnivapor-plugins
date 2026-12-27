@@ -1,6 +1,6 @@
-// Prüft die Suche nach Tipps in Guides: node plugins/erfolge/test/tipps.js
+// Checks the search for tips in guides: node plugins/achievements/test/tips.js
 const assert = require("assert"), fs = require("fs"), path = require("path");
-const code = fs.readFileSync(path.join(__dirname, "../.millennium/Dist/index.js"), "utf8");
+const code = fs.readFileSync(path.join(__dirname, "../dist/index.js"), "utf8");
 const from = code.indexOf("  const plain ="), to = code.indexOf("  const FILETYPE_GUIDE");
 const findTip = new Function(code.slice(from, to) + "return findTip")();
 
@@ -14,8 +14,8 @@ const guide = {
 
 assert.equal(tip("Triple Threat", [list, guide]).text, "Tip: Use a sword, Igni and a bomb. Overkill can be done here too.");
 assert.equal(tip("Overkill", [list, guide]).text, "Bleeding, poison and burning at once with Venom.");
-assert.equal(tip("Full Crew", [list, guide]), null, "Aufzählung zählt nicht");
-assert.equal(tip("Brawler", [guide]), null, "zu kurz");
+assert.equal(tip("Full Crew", [list, guide]), null, "a list does not count");
+assert.equal(tip("Brawler", [guide]), null, "too short");
 assert.equal(tip("Win", [{ title: "Intro", text: "You will win a lot of fights in this game if you follow these simple steps." }]), null);
 assert.match(tip("I'm a Doctor (Not)", [{ title: "I'm a Doctor (Not)", text: "Heal the same villager five times without leaving the hut." }]).text, /^Heal/);
 assert.equal(

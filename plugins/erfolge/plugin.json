@@ -1,7 +1,0 @@
-{
-  "name": "erfolge",
-  "common_name": "Erfolge",
-  "description": "Zeigt, welche Spiele fast komplett sind, was noch fehlt und wie man es bekommt, auch bei versteckten Achievements.",
-  "version": "1.0.0",
-  "backendType": "lua"
-}

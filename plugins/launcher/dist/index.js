@@ -1,7 +1,7 @@
-// Launcher: legt für installierte Spiele von Epic, Ubisoft, EA, Battlestate, Battle.net und Riot Verknüpfungen in Steam an.
-// Von Hand geschrieben, kein Bauschritt. Läuft im SharedJSContext. Gesucht wird im Lua-Teil (backend).
+// Launcher: creates shortcuts in Steam for installed games from Epic, Ubisoft, EA, Battlestate, Battle.net and Riot.
+// Written by hand, no build step. Runs in the SharedJSContext. The search happens in the Lua part (backend).
 const NAME = "launcher";
-const api = window.MILLENNIUM_API;
+const api = omnivapor.api;
 const { createElement: h, useReducer, useEffect } = window.SP_REACT;
 const [games, pictures, picture, icon, cover, details] = ["Games", "Pictures", "Picture", "Icon", "Cover", "Details"].map((f) => api.callable(NAME, f));
 
@@ -9,25 +9,45 @@ const LAUNCHERS = {
   epic: { name: "Epic Games", color: "#2f3640" },
   ubisoft: { name: "Ubisoft Connect", color: "#1b4f9c" },
   ea: { name: "EA app", color: "#b3262e" },
-  battlestate: { name: "Battlestate Games", color: "#4a4a3a", hint: "Öffnet nur den Launcher, dort startest du selbst." },
+  battlestate: { name: "Battlestate Games", color: "#4a4a3a", hint: "Only opens the launcher, you start the game there yourself." },
   battlenet: { name: "Battle.net", color: "#12568f" },
   riot: { name: "Riot Games", color: "#a02a33" },
 };
 
+// The texts are in English in the code. Steam in German gets these.
+const GERMAN = {
+  "Only opens the launcher, you start the game there yourself.": "Öffnet nur den Launcher, dort startest du selbst.",
+  "Still searching.": "Suche läuft noch.", "no answer": "keine Antwort",
+  "Steam did not create a shortcut": "Steam hat keine Verknüpfung angelegt", "Steam does not show the shortcut": "Steam zeigt die Verknüpfung nicht an",
+  "Other launchers": "Andere Launcher",
+  "Picture {} of {}": "Bild {} von {}", "Pictures": "Bilder", "Previous picture": "Vorheriges Bild", "Next picture": "Nächstes Bild", "Enlarge picture {}": "Bild {} vergrößern",
+  "About the game": "Über das Spiel", "More details cannot be loaded right now.": "Weitere Angaben lassen sich gerade nicht laden.", "News": "Neuigkeiten",
+  "Developer": "Entwickler", "Released": "Erschienen", "Reviews on Steam": "Bewertungen auf Steam", "{}, {}% of {}": "{}, {} % von {}",
+  "Website": "Webseite", "News and patch notes": "Neuigkeiten und Patchnotes", "Store page": "Shopseite", "Community hub": "Community-Hub",
+  "That did not work: {}": "Das hat nicht geklappt: {}", "Searching for games …": "Suche nach Spielen …", "Loading pictures for {} …": "Bilder für {} werden geladen …",
+  "1 game added.": "1 Spiel hinzugefügt.", "{} games added.": "{} Spiele hinzugefügt.", "Everything is up to date.": "Alles auf dem neuesten Stand.",
+  "Not added: {}.": "Nicht hinzugefügt: {}.", "Still without a picture: {}.": "Noch ohne Bild: {}.", "Not readable: {}.": "Nicht lesbar: {}.",
+  "{} is in the library.": "{} ist in der Bibliothek.", "{} was removed from the library.": "{} ist aus der Bibliothek entfernt.",
+  "Search again": "Neu suchen", "Not readable": "Nicht lesbar", "No games installed": "Keine Spiele installiert", "Not installed": "Nicht installiert",
+};
+let language = "english"; // the Lua part knows "english" and "german"
+const t = (text, ...values) => ((language === "german" && GERMAN[text]) || text).replace(/\{\}/g, () => values.shift());
+const locale = () => (language === "german" ? "de" : "en");
+
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const within = (promise, ms) => Promise.race([promise, wait(ms).then(() => { throw new Error("keine Antwort"); })]);
+const within = (promise, ms) => Promise.race([promise, wait(ms).then(() => { throw new Error(t("no answer")); })]);
 const until = async (ok, ms) => {
   for (const end = Date.now() + ms; !ok() && Date.now() < end; ) await wait(100);
   return !!ok();
 };
 
-/* ---------- Zustand ---------- */
+/* ---------- State ---------- */
 
-// Je Spiel und Steam-Konto: { id: Nummer der Verknüpfung, o: Startoptionen, fremd: selbst angelegt, art: Fassung der Bilder, s: einsortiert }
-// oder { off: true }, wenn das Spiel nicht in der Bibliothek stehen soll.
+// Per game and Steam account: { id: number of the shortcut, o: launch options, manual: created by hand, art: version of the pictures, s: sorted in }
+// or { off: true } if the game should not be in the library.
 let saved = {};
-let found = null; // letztes Suchergebnis
-let state = "Suche läuft noch.";
+let found = null; // last search result
+let state = "";
 let busy = false;
 const listeners = new Set();
 const say = (text) => {
@@ -47,22 +67,22 @@ async function keep(key, value) {
 const overview = (id) => window.appStore.GetAppOverviewByAppID(id);
 const plain = (s) => s.toLowerCase().replace(/[®™©\s\p{P}]/gu, "");
 
-/* ---------- Verknüpfungen ---------- */
+/* ---------- Shortcuts ---------- */
 
-// Anführungszeichen in den Argumenten kommen als ' an, starten.js macht das rückgängig.
+// Quotes in the arguments arrive as ', start.js undoes that.
 const options = (g) => `//B //Nologo "${found.starter}" "${g.target}" "${g.args.replaceAll('"', "'")}" "${g.dir}" ${g.minutes}`;
 
 async function add(g) {
-  // Von Hand angelegte Verknüpfungen bleiben, wie sie sind.
+  // Shortcuts created by hand stay as they are.
   const own = window.appStore.allApps.find((a) => a.BIsShortcut() && plain(a.display_name) === plain(g.name));
-  if (own) return keep(g.key, { id: own.appid, fremd: true });
+  if (own) return keep(g.key, { id: own.appid, manual: true });
   const apps = window.SteamClient.Apps, o = options(g);
   const id = await within(apps.AddShortcut(g.name, found.host, "", ""), 10000);
-  if (!id) throw new Error("Steam hat keine Verknüpfung angelegt");
-  // Sofort merken: Bricht danach etwas ab, entsteht beim nächsten Mal keine zweite.
+  if (!id) throw new Error(t("Steam did not create a shortcut"));
+  // Remember right away: if something fails after this, there will be no second one next time.
   await keep(g.key, { id });
-  // Steam übernimmt die Angaben erst, wenn die Verknüpfung fertig ist.
-  if (!(await until(() => overview(id), 10000))) throw new Error("Steam zeigt die Verknüpfung nicht an");
+  // Steam only accepts the details once the shortcut is ready.
+  if (!(await until(() => overview(id), 10000))) throw new Error(t("Steam does not show the shortcut"));
   await wait(500);
   await fill(g, id, o);
 }
@@ -83,30 +103,31 @@ async function remove(key) {
   if (e?.id && overview(e.id)) window.SteamClient.Apps.RemoveShortcut(e.id);
 }
 
-/* ---------- Sammlung ---------- */
+/* ---------- Collection ---------- */
 
-const COLLECTION = "Andere Launcher";
-/** Sortiert neue Spiele in eine eigene Sammlung, sonst gehen sie unter „Nicht kategorisiert“ unter. Jedes nur einmal:
- *  Wer es umsortiert oder die Sammlung löscht, behält seine Ordnung. */
+const COLLECTION = "Other launchers";
+/** Sorts new games into a collection of their own, otherwise they get lost under "Uncategorized". Each only once:
+ *  whoever moves a game or deletes the collection keeps their own order. */
 async function collect() {
   const store = window.collectionStore;
-  const fresh = found.games.filter((g) => entry(g.key)?.id && !entry(g.key).fremd && !entry(g.key).s && overview(entry(g.key).id));
+  const fresh = found.games.filter((g) => entry(g.key)?.id && !entry(g.key).manual && !entry(g.key).s && overview(entry(g.key).id));
   if (!fresh.length) return;
   const apps = fresh.map((g) => overview(entry(g.key).id));
-  const old = store.GetUserCollectionsByName(COLLECTION)[0];
+  // The collection may be older than the current language of Steam.
+  const old = [COLLECTION, GERMAN[COLLECTION]].flatMap((name) => store.GetUserCollectionsByName(name))[0];
   if (old) old.AsDragDropCollection().AddApps(apps);
-  else await within(store.NewUnsavedCollection(COLLECTION, undefined, apps).Save(), 10000);
+  else await within(store.NewUnsavedCollection(t(COLLECTION), undefined, apps).Save(), 10000);
   for (const g of fresh) await keep(g.key, { ...entry(g.key), s: true });
 }
 
-/* ---------- Bilder ---------- */
+/* ---------- Pictures ---------- */
 
-// Mit jeder neuen Fassung werden die Bilder einmal neu gesetzt.
+// The pictures are set again once with every new version.
 const ART = 2;
-// Arten in Steam: 0 Hochformat, 1 Kopfbild, 3 Querformat.
+// Kinds in Steam: 0 portrait, 1 header image, 3 landscape.
 async function art(g) {
   const e = entry(g.key);
-  if (!e?.id || e.fremd || e.art === ART) return;
+  if (!e?.id || e.manual || e.art === ART) return;
   const set = (data, type, kind) => within(window.SteamClient.Apps.SetCustomArtworkForApp(e.id, data, type, kind), 10000);
   const urls = JSON.parse(await within(pictures({ name: g.name }), 40000));
   const image = urls.tall && urls.hero && urls.wide ? null : await ownCover(g.name);
@@ -118,20 +139,20 @@ async function art(g) {
   await keep(g.key, { ...entry(g.key), art: ART });
 }
 
-/** Titelbild von der Webseite des Spiels: { img, logo, figure } oder null. */
+/** Cover from the game's website: { img, logo, figure } or null. */
 async function ownCover(name) {
-  const c = JSON.parse(await within(cover({ name }), 40000));
+  const c = JSON.parse(await within(cover({ language, name }), 40000));
   const img = await load(c.data);
   return img && { ...c, img };
 }
 
-/** Füllt die Fläche mit dem Bild. at sagt, welcher Teil bleibt (0 links, 1 rechts), wenn es zu breit ist. */
+/** Fills the area with the picture. at says which part stays (0 left, 1 right) if it is too wide. */
 function spread(x, img, w, height, at = 0.5) {
   const f = Math.max(w / img.naturalWidth, height / img.naturalHeight), iw = img.naturalWidth * f, ih = img.naturalHeight * f;
   x.drawImage(img, Math.min(0, Math.max(w - iw, w / 2 - iw * at)), (height - ih) / 2, iw, ih);
 }
 
-/** Zeichnet das Titelbild passend zum Format. Gibt zurück, ob der Name noch darauf gehört. */
+/** Draws the cover to fit the format. Returns whether the name still has to go on it. */
 function paint(x, c, w, height, bare) {
   x.imageSmoothingQuality = "high";
   const tall = height > w;
@@ -143,7 +164,7 @@ function paint(x, c, w, height, bare) {
     spread(x, c.img, w, height, c.figure);
     return true;
   }
-  // Der Rest hat ein Logo im Bild: unscharf als Hintergrund, davor im Hochformat das ganze Bild.
+  // The rest has a logo in the picture: blurred as the background, in portrait format with the whole picture in front.
   x.save();
   x.filter = "blur(90px)";
   x.translate(-w * 0.2, -height * 0.2);
@@ -154,7 +175,7 @@ function paint(x, c, w, height, bare) {
     const ih = (w * c.img.naturalHeight) / c.img.naturalWidth;
     x.drawImage(c.img, 0, (height - ih) / 2, w, ih);
   } else if (c.figure) {
-    // Die Figur bleibt scharf, das Logo daneben verschwindet, weil Steam den Namen selbst darüber schreibt.
+    // The figure stays sharp, the logo next to it disappears because Steam writes the name on top itself.
     const layer = document.createElement("canvas");
     layer.width = w;
     layer.height = height;
@@ -175,12 +196,12 @@ function paint(x, c, w, height, bare) {
 async function load(data) {
   if (!data) return null;
   const img = new Image();
-  // Den Bildtyp erkennt der Browser am Inhalt.
+  // The browser recognises the image type by the content.
   await new Promise((r) => { img.onload = img.onerror = r; img.src = `data:image/png;base64,${data}`; });
   return img.naturalWidth ? img : null;
 }
 
-/** Bild für Spiele, die Steam nicht führt: das Titelbild ihrer Webseite, sonst eine Fläche in der Farbe des Launchers. */
+/** Picture for games Steam does not have: the cover from their website, otherwise an area in the launcher's colour. */
 async function card(g, w, height, bare, image) {
   const c = document.createElement("canvas");
   c.width = w;
@@ -199,7 +220,7 @@ async function card(g, w, height, bare, image) {
   if (named) {
     const img = image ? null : await load((await within(icon({ path: g.icon }), 10000).then(JSON.parse).catch(() => ({}))).data);
     const tall = height > w, size = tall ? 260 : 170;
-    // Kleine Symbole würden beim Vergrößern unscharf.
+    // Small icons would get blurry when enlarged.
     const has = img?.naturalWidth >= 128;
     if (has) x.drawImage(img, (w - size) / 2, height * (tall ? 0.24 : 0.1), size, size);
     x.textAlign = "center";
@@ -215,10 +236,10 @@ async function card(g, w, height, bare, image) {
         else lines[lines.length - 1] = next;
       }
       font -= 4;
-    } while (font > 28 && lines.some((t) => x.measureText(t).width > w - 80));
+    } while (font > 28 && lines.some((l) => x.measureText(l).width > w - 80));
     const step = (font + 4) * 1.15;
     const top = image ? height - (tall ? 120 : 50) - (lines.length - 1) * step : has ? height * (tall ? 0.68 : 0.72) : height / 2 - ((lines.length - 1) * step) / 2 + font / 3;
-    lines.forEach((t, i) => x.fillText(t, w / 2, top + i * step));
+    lines.forEach((l, i) => x.fillText(l, w / 2, top + i * step));
     if (tall) {
       x.font = '400 30px "Motiva Sans", Arial, sans-serif';
       x.fillStyle = "rgba(255,255,255,.75)";
@@ -228,7 +249,7 @@ async function card(g, w, height, bare, image) {
   return c.toDataURL("image/png").split(",")[1];
 }
 
-/* ---------- Spielseite ---------- */
+/* ---------- Game page ---------- */
 
 const PAGE_CSS = `
 .lp{position:relative;z-index:1;padding:24px;display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:24px;align-items:start;color:#c9cdd3;font-size:14px;line-height:1.55;user-select:text}
@@ -265,19 +286,19 @@ const PAGE_CSS = `
 .lp-big img{max-width:calc(100vw - 180px);max-height:calc(100vh - 80px);object-fit:contain}
 .lp-big button{font-size:32px;width:56px;height:56px;border-radius:6px}
 .lp-big button:hover{background:rgba(255,255,255,.15)}
-[data-lp-weg]{display:none!important}
+[data-lp-hidden]{display:none!important}
 .lp-in{padding:10px 10px 24px;grid-template-columns:minmax(0,1fr)}
 .lp-beside{order:99;padding:0;margin-top:20px;grid-template-columns:minmax(0,1fr)}
 @media (max-width:1100px){.lp{grid-template-columns:minmax(0,1fr)}.lp-side{order:-1}.lp dl{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}.lp-links{display:flex;flex-wrap:wrap;gap:0 20px}}`;
 
-const known = new Map(); // Name -> { at, data } oder laufende Anfrage
-/** Angaben zu einem Spiel, eine Stunde lang gemerkt. */
+const known = new Map(); // name -> { at, data }
+/** Details about a game, remembered for an hour. */
 function about(name) {
   const old = known.get(name);
   if (old && Date.now() - old.at < 3600000) return old.data;
-  const data = within(details({ name }), 60000).then(JSON.parse);
+  const data = within(details({ language, name }), 60000).then(JSON.parse);
   known.set(name, { at: Date.now(), data });
-  data.catch(() => known.delete(name)); // nächstes Mal neu versuchen
+  data.catch(() => known.delete(name)); // try again next time
   return data;
 }
 
@@ -291,21 +312,21 @@ function el(doc, tag, props = {}, ...children) {
   return e;
 }
 
-// Steam-Seiten öffnen sich in Steam, alles andere im gewohnten Browser.
+// Steam pages open in Steam, everything else in the usual browser.
 const open = (url) => {
   if (!/^https:\/\//.test(url)) return;
   if (/^https:\/\/(store\.steampowered|steamcommunity)\.com\//.test(url)) window.SteamClient.URL.ExecuteSteamURL(`steam://openurl/${url}`);
   else window.SteamClient.System.OpenInSystemBrowser(url);
 };
-const list = (l) => (Array.isArray(l) ? l : []); // leere Listen kommen aus Lua als {}
+const list = (l) => (Array.isArray(l) ? l : []); // empty lists arrive from Lua as {}
 
-/** Ein Bild groß, mit den Pfeiltasten geht es weiter. */
+/** One picture enlarged, the arrow keys move on. */
 function enlarge(doc, shots, at) {
   const img = el(doc, "img", { alt: "" });
   const show = (n) => {
     at = (n + shots.length) % shots.length;
     img.src = shots[at];
-    img.alt = `Bild ${at + 1} von ${shots.length}`;
+    img.alt = t("Picture {} of {}", at + 1, shots.length);
   };
   const before = doc.activeElement;
   const close = () => {
@@ -321,9 +342,9 @@ function enlarge(doc, shots, at) {
     e.preventDefault();
     e.stopPropagation();
   };
-  const box = el(doc, "div", { class: "lp-big", role: "dialog", "aria-label": "Bilder", onclick: (e) => e.target === box && close() },
-    el(doc, "button", { type: "button", "aria-label": "Vorheriges Bild", onclick: () => show(at - 1) }, "‹"), img,
-    el(doc, "button", { type: "button", "aria-label": "Nächstes Bild", onclick: () => show(at + 1) }, "›"));
+  const box = el(doc, "div", { class: "lp-big", role: "dialog", "aria-label": t("Pictures"), onclick: (e) => e.target === box && close() },
+    el(doc, "button", { type: "button", "aria-label": t("Previous picture"), onclick: () => show(at - 1) }, "‹"), img,
+    el(doc, "button", { type: "button", "aria-label": t("Next picture"), onclick: () => show(at + 1) }, "›"));
   doc.addEventListener("keydown", key, true);
   doc.body.append(box);
   show(at);
@@ -332,21 +353,21 @@ function enlarge(doc, shots, at) {
 
 function build(doc, launcher, d) {
   const L = LAUNCHERS[launcher];
-  const date = (t) => new Date(t * 1000).toLocaleDateString("de", { day: "numeric", month: "long", year: "numeric" });
+  const date = (time) => new Date(time * 1000).toLocaleDateString(locale(), { day: "numeric", month: "long", year: "numeric" });
   const block = (title, ...c) => el(doc, "section", {}, el(doc, "h2", {}, title), ...c);
-  // Lädt ein Bild nicht, verschwindet sein Platz.
+  // If a picture does not load, its place disappears.
   const pic = (src, gone) => el(doc, "img", { src, alt: "", loading: "lazy", onerror: gone });
   const shots = list(d.shots).slice(0, 8);
   const news = list(d.news).slice(0, 4);
   const main = el(doc, "div", { class: "lp-main" },
-    d.about && block("Über das Spiel", el(doc, "p", { class: "lp-about" }, d.about)),
-    d.offline && el(doc, "p", { class: "lp-quiet" }, "Weitere Angaben lassen sich gerade nicht laden."),
-    shots.length > 0 && block("Bilder", el(doc, "div", { class: "lp-shots" }, ...shots.map((s, i) => {
-      const b = el(doc, "button", { type: "button", "aria-label": `Bild ${i + 1} vergrößern`, onclick: () => enlarge(doc, shots, i) },
+    d.about && block(t("About the game"), el(doc, "p", { class: "lp-about" }, d.about)),
+    d.offline && el(doc, "p", { class: "lp-quiet" }, t("More details cannot be loaded right now.")),
+    shots.length > 0 && block(t("Pictures"), el(doc, "div", { class: "lp-shots" }, ...shots.map((s, i) => {
+      const b = el(doc, "button", { type: "button", "aria-label": t("Enlarge picture {}", i + 1), onclick: () => enlarge(doc, shots, i) },
         pic(s.replace(/\.jpg(\?|$)/, ".600x338.jpg$1"), () => b.remove()));
       return b;
     }))),
-    news.length > 0 && block("Neuigkeiten", el(doc, "div", { class: "lp-news" }, ...news.map((n) => {
+    news.length > 0 && block(t("News"), el(doc, "div", { class: "lp-news" }, ...news.map((n) => {
       const image = n.picture && el(doc, "div", {}, pic(n.picture, () => { image.remove(); item.classList.add("lp-plain"); }));
       const item = el(doc, "button", { type: "button", class: `lp-item${image ? "" : " lp-plain"}`, onclick: () => open(n.url) }, image,
         el(doc, "div", {}, el(doc, "strong", {}, n.title ?? ""), n.time && el(doc, "span", {}, date(n.time)), n.text && el(doc, "em", {}, n.text)));
@@ -355,30 +376,30 @@ function build(doc, launcher, d) {
   const makers = list(d.developers), publishers = list(d.publishers);
   const facts = [
     ["Launcher", L.name],
-    ["Entwickler", makers.join(", ")],
+    [t("Developer"), makers.join(", ")],
     ["Publisher", publishers.join(", ") === makers.join(", ") ? "" : publishers.join(", ")],
-    ["Erschienen", d.time ? date(d.time) : d.released],
-    ["Bewertungen auf Steam", d.review && `${d.review.label}, ${d.review.percent} % von ${Number(d.review.count).toLocaleString("de")}`],
+    [t("Released"), d.time ? date(d.time) : d.released],
+    [t("Reviews on Steam"), d.review && t("{}, {}% of {}", d.review.label, d.review.percent, Number(d.review.count).toLocaleString(locale()))],
   ];
-  const tags = list(d.tags).map((t) => window.appStore.GetLocalizationForStoreTag?.(t)).filter((t) => typeof t === "string" && t);
+  const tags = list(d.tags).map((id) => window.appStore.GetLocalizationForStoreTag?.(id)).filter((name) => typeof name === "string" && name);
   const side = el(doc, "aside", { class: "lp-side" },
     el(doc, "dl", {}, ...facts.filter((f) => f[1]).map(([k, v]) => el(doc, "div", {}, el(doc, "dt", {}, k), el(doc, "dd", {}, v)))),
-    L.hint && el(doc, "p", { class: "lp-quiet" }, L.hint),
-    tags.length > 0 && el(doc, "div", { class: "lp-tags" }, ...tags.map((t) => el(doc, "span", {}, t))),
-    list(d.links).length > 0 && el(doc, "div", { class: "lp-links" }, ...d.links.map(([name, url]) => el(doc, "button", { type: "button", onclick: () => open(url) }, name))));
+    L.hint && el(doc, "p", { class: "lp-quiet" }, t(L.hint)),
+    tags.length > 0 && el(doc, "div", { class: "lp-tags" }, ...tags.map((name) => el(doc, "span", {}, name))),
+    list(d.links).length > 0 && el(doc, "div", { class: "lp-links" }, ...d.links.map(([name, url]) => el(doc, "button", { type: "button", onclick: () => open(url) }, t(name)))));
   return [main, side];
 }
 
-/** Steams Hinweis, dass es zu diesem Spiel keine Angaben gibt. Seine Klassen sind nicht zu finden, sein Text schon. */
+/** Steam's notice that there is no information about this game. Its classes cannot be found, but its text can. */
 function notice(doc, panel) {
-  const hidden = panel.querySelector("[data-lp-weg]");
+  const hidden = panel.querySelector("[data-lp-hidden]");
   if (hidden) return hidden;
-  const parts = (window.LocalizationManager?.LocalizeString?.("#AppDetails_Shortcut_Explanation") ?? "").split("%1$s").map((t) => t.trim()).filter(Boolean);
+  const parts = (window.LocalizationManager?.LocalizeString?.("#AppDetails_Shortcut_Explanation") ?? "").split("%1$s").map((part) => part.trim()).filter(Boolean);
   if (!parts.length) return null;
   const texts = doc.createTreeWalker(panel, 4);
   while (texts.nextNode()) {
     const text = texts.currentNode.parentElement.textContent;
-    if (parts.every((t) => text.includes(t))) return texts.currentNode.parentElement;
+    if (parts.every((part) => text.includes(part))) return texts.currentNode.parentElement;
   }
   return null;
 }
@@ -387,7 +408,7 @@ function attach(popup) {
   const win = popup.window, doc = win?.document;
   if (!doc || win.__launcher) return;
   const place = api.findClassModule((m) => m.AppDetailsOverviewPanel && m.InnerContainer);
-  if (!place) return console.warn("[Launcher] Spielseite in dieser Steam-Version nicht gefunden");
+  if (!place) return console.warn("[Launcher] Game page not found in this Steam version");
   win.__launcher = true;
   doc.head.append(el(doc, "style", {}, PAGE_CSS));
   const draw = () => {
@@ -397,25 +418,25 @@ function attach(popup) {
     const old = doc.querySelectorAll(".lp");
     const clear = () => {
       old.forEach((o) => o.remove());
-      doc.querySelectorAll("[data-lp-weg]").forEach((n) => n.removeAttribute("data-lp-weg"));
+      doc.querySelectorAll("[data-lp-hidden]").forEach((n) => n.removeAttribute("data-lp-hidden"));
     };
-    // Steam verwendet Elemente für das nächste Spiel wieder, der Hinweis muss dort zurückkommen.
+    // Steam reuses elements for the next game, the notice has to come back there.
     if (!key || !panel) return clear();
     const name = overview(id)?.display_name ?? "";
     const note = notice(doc, panel);
-    if (old.length && old[0].dataset.app === String(id) && (!note || note.hasAttribute("data-lp-weg"))
+    if (old.length && old[0].dataset.app === String(id) && (!note || note.hasAttribute("data-lp-hidden"))
       && [...old].every((o) => o.__with.isConnected)) return;
     clear();
     const box = el(doc, "div", { class: "lp", "data-app": id });
     box.__with = note ?? panel;
     let beside;
     if (note) {
-      // Der Inhalt kommt an die Stelle des Hinweises, die Fakten kommen in Steams Spalte mit Notizen und Screenshots.
-      // Die linke und die rechte Spalte liegen drei Ebenen unter dem Panel. Steam füllt sie erst nach und nach.
+      // The content takes the place of the notice, the facts go into Steam's column with notes and screenshots.
+      // The left and right columns are three levels below the panel. Steam fills them bit by bit.
       let place = note;
       while (place !== panel && place.parentElement?.parentElement?.parentElement !== panel) place = place.parentElement;
       if (place === panel) place = note;
-      note.setAttribute("data-lp-weg", "");
+      note.setAttribute("data-lp-hidden", "");
       place.after(box);
       box.classList.add("lp-in");
       const column = place !== note && place.previousElementSibling;
@@ -427,7 +448,7 @@ function attach(popup) {
     } else panel.after(box);
     const launcher = key.split(":")[0];
     about(name).catch((e) => {
-      console.warn("[Launcher] Angaben zu", name, e);
+      console.warn("[Launcher] Details about", name, e);
       return { offline: true };
     }).then((d) => {
       const [main, side] = build(doc, launcher, d);
@@ -435,7 +456,7 @@ function attach(popup) {
       (beside ?? box).append(side);
     });
   };
-  // Steam ändert sein Fenster ständig, deshalb höchstens alle 50 ms nachsehen.
+  // Steam changes its window all the time, so look at most every 50 ms.
   let timer;
   new win.MutationObserver(() => (timer ??= setTimeout(() => { timer = undefined; draw(); }, 50))).observe(doc.body, { childList: true, subtree: true });
   draw();
@@ -444,21 +465,21 @@ function attach(popup) {
 function pages() {
   const desktop = (p) => (p?.m_strName ?? "").startsWith("SP Desktop_") && attach(p);
   for (const p of window.g_PopupManager.GetPopups()) desktop(p);
-  // Beim Anlegen ist das Fenster noch leer, Steam füllt es kurz danach.
+  // The window is still empty when it is created, Steam fills it shortly after.
   window.g_PopupManager.AddPopupCreatedCallback((p) => setTimeout(() => desktop(p)));
 }
 
-/* ---------- Abgleich ---------- */
+/* ---------- Sync ---------- */
 
 let queue = Promise.resolve();
-/** Führt Änderungen nacheinander aus, damit nichts doppelt entsteht. */
+/** Runs changes one after the other, so that nothing is created twice. */
 const run = (job) => (queue = queue.then(async () => {
   busy = true;
   try {
     await job();
   } catch (e) {
     console.error("[Launcher]", e);
-    say(`Das hat nicht geklappt: ${e?.message ?? e}`);
+    say(t("That did not work: {}", e?.message ?? e));
   }
   busy = false;
   listeners.forEach((f) => f());
@@ -467,11 +488,11 @@ const run = (job) => (queue = queue.then(async () => {
 const missing = () => found.games.filter((g) => entry(g.key)?.id && !overview(entry(g.key).id));
 
 async function sync() {
-  say("Suche nach Spielen …");
+  say(t("Searching for games …"));
   const { found: text, starter, host } = JSON.parse(await within(games(), 60000));
   found = { ...JSON.parse(text), starter, host };
-  // Wer eine Verknüpfung in Steam löscht, will sie nicht beim nächsten Start wiederhaben. Kurz nach dem Start kennt
-  // Steam seine Verknüpfungen aber vielleicht noch nicht, deshalb ein zweiter Blick.
+  // Whoever deletes a shortcut in Steam does not want it back at the next start. But shortly after the start,
+  // Steam may not know its shortcuts yet, hence a second look.
   if (missing().length) await wait(20000);
   for (const g of missing()) await keep(g.key, { off: true });
 
@@ -479,7 +500,7 @@ async function sync() {
   let added = 0;
   for (const g of found.games) {
     const e = entry(g.key);
-    if (e?.off || e?.fremd) continue;
+    if (e?.off || e?.manual) continue;
     try {
       if (!e) {
         await add(g);
@@ -490,25 +511,25 @@ async function sync() {
       problems.push(g.name);
     }
   }
-  // Deinstallierte Spiele verschwinden. Fehlt nur das Laufwerk oder ließ sich ein Launcher nicht lesen, bleiben sie.
+  // Uninstalled games disappear. If only the drive is missing or a launcher could not be read, they stay.
   const here = new Set([...found.games.map((g) => g.key), ...found.away]);
   for (const key of Object.keys(saved).filter((k) => k.startsWith(slot(""))).map((k) => k.slice(slot("").length))) {
     if (here.has(key) || found.failed.includes(key.split(":")[0])) continue;
-    if (!entry(key).fremd) await remove(key);
+    if (!entry(key).manual) await remove(key);
     await keep(key, null);
   }
-  await collect().catch((error) => console.warn("[Launcher] Sammlung", error));
+  await collect().catch((error) => console.warn("[Launcher] Collection", error));
   const blurry = [];
   for (const g of found.games) {
-    if (entry(g.key)?.art === ART || !entry(g.key)?.id || entry(g.key).fremd) continue;
-    say(`Bilder für ${g.name} werden geladen …`);
-    // Ohne Netz bleibt das graue Bild, beim nächsten Start klappt es dann.
-    await art(g).catch((error) => { console.warn("[Launcher] Bilder", g.name, error); blurry.push(g.name); });
+    if (entry(g.key)?.art === ART || !entry(g.key)?.id || entry(g.key).manual) continue;
+    say(t("Loading pictures for {} …", g.name));
+    // Without a network the grey picture stays, it will work at the next start.
+    await art(g).catch((error) => { console.warn("[Launcher] Pictures", g.name, error); blurry.push(g.name); });
   }
-  const parts = [added ? `${added} ${added === 1 ? "Spiel" : "Spiele"} hinzugefügt.` : "Alles auf dem neuesten Stand."];
-  if (problems.length) parts.push(`Nicht hinzugefügt: ${problems.join(", ")}.`);
-  if (blurry.length) parts.push(`Noch ohne Bild: ${blurry.join(", ")}.`);
-  if (found.failed.length) parts.push(`Nicht lesbar: ${found.failed.map((l) => LAUNCHERS[l].name).join(", ")}.`);
+  const parts = [added === 1 ? t("1 game added.") : added ? t("{} games added.", added) : t("Everything is up to date.")];
+  if (problems.length) parts.push(t("Not added: {}.", problems.join(", ")));
+  if (blurry.length) parts.push(t("Still without a picture: {}.", blurry.join(", ")));
+  if (found.failed.length) parts.push(t("Not readable: {}.", found.failed.map((l) => LAUNCHERS[l].name).join(", ")));
   say(parts.join(" "));
 }
 
@@ -516,17 +537,17 @@ const toggle = (g, on) => run(async () => {
   if (on) {
     await keep(g.key, null);
     await add(g);
-    await collect().catch((e) => console.warn("[Launcher] Sammlung", e));
-    say(`${g.name} ist in der Bibliothek.`);
-    await art(g).catch((e) => console.warn("[Launcher] Bilder", g.name, e));
+    await collect().catch((e) => console.warn("[Launcher] Collection", e));
+    say(t("{} is in the library.", g.name));
+    await art(g).catch((e) => console.warn("[Launcher] Pictures", g.name, e));
   } else {
     await remove(g.key);
     await keep(g.key, { off: true });
-    say(`${g.name} ist aus der Bibliothek entfernt.`);
+    say(t("{} was removed from the library.", g.name));
   }
 });
 
-/* ---------- Einstellungen ---------- */
+/* ---------- Settings ---------- */
 
 const CSS = `
 .la h3{font-size:14px;font-weight:600;color:#fff;margin:18px 0 4px;display:flex;justify-content:space-between}
@@ -548,30 +569,29 @@ function Settings() {
     return () => listeners.delete(draw);
   }, []);
   return h("div", { className: "la" }, h("style", null, CSS),
-    h("div", { className: "la-top" }, h("p", { role: "status" }, state), h("button", { type: "button", disabled: busy, onClick: () => run(sync) }, "Neu suchen")),
+    h("div", { className: "la-top" }, h("p", { role: "status" }, state || t("Still searching.")), h("button", { type: "button", disabled: busy, onClick: () => run(sync) }, t("Search again"))),
     found && Object.entries(LAUNCHERS).map(([id, l]) => {
       const list = found.games.filter((g) => g.launcher === id);
       return h("section", { key: id },
-        h("h3", null, l.name, !list.length && h("span", null, found.failed.includes(id) ? "Nicht lesbar" : found.launchers[id] ? "Keine Spiele installiert" : "Nicht installiert")),
-        !!list.length && l.hint && h("p", null, l.hint),
+        h("h3", null, l.name, !list.length && h("span", null, found.failed.includes(id) ? t("Not readable") : found.launchers[id] ? t("No games installed") : t("Not installed"))),
+        !!list.length && l.hint && h("p", null, t(l.hint)),
         list.map((g) => h("label", { key: g.key },
           h("input", { type: "checkbox", disabled: busy, checked: !!entry(g.key)?.id, onChange: (e) => toggle(g, e.target.checked) }), g.name)));
     }));
 }
 
 async function start() {
-  (window.MILLENNIUM_SIDEBAR_NAVIGATION_PANELS ??= {})[NAME] = { title: "Launcher", content: h(Settings) };
-  // Nicht darauf warten: Bis sich jemand anmeldet, kann es dauern, und das Plugin gilt sonst als kaputt.
+  if ((await within(window.SteamClient.Settings.GetCurrentLanguage(), 3000).catch(() => "")) === "german") language = "german";
+  // Do not wait for this: it may take a while until someone signs in, and the plugin would count as broken.
   run(async () => {
     while (!(account() && account() !== "0" && window.appStore?.m_bIsInitialized)) await wait(1000);
     saved = (await within(api.pluginConfig.getAll(NAME), 15000)) ?? {};
+    for (const e of Object.values(saved)) if (e.fremd) e.manual = true; // the name until version 1.1
     pages();
     await wait(3000);
     await sync();
   });
 }
 
-window.PLUGIN_LIST ??= {};
-window.PLUGIN_LIST[NAME] = { ...window.PLUGIN_LIST[NAME], default: start };
 await start();
-window.PLUGIN_LIST[NAME].__millennium_internal_plugin_name_do_not_use_or_change__ = NAME;
+omnivapor.register({}, { title: "Launcher", content: h(Settings) });

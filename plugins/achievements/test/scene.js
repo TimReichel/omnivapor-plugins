@@ -1,9 +1,9 @@
-// Zeigt die Seite mit erfundenen Spielen: im Testgestell test/steam-nachbau nach dem Laden des Plugins mit ev.js "@szene.js" ausführen.
+// Shows the page with made-up games: run it in test/steam-replica after the plugin has loaded, with command.cjs ev "@scene.js".
 (async()=>{
  const W=window, now=Math.floor(Date.now()/1000);
  const G=[[292030,'The Witcher 3: Wild Hunt',64,78],[1145360,'Hades',46,49],[413150,'Stardew Valley',36,49],[504230,'Celeste',30,31],[367520,'Hollow Knight',41,63],[620,'Portal 2',51,51],[427520,'Factorio',23,40],[1794680,'Vampire Survivors',212,243],[550,'Left 4 Dead 2',72,101],[105600,'Terraria',104,115],[990080,'Hogwarts Legacy',12,45],[1086940,"Baldur's Gate 3",0,54],[4000,'Garrys Mod',3,29],[220,'Half-Life 2',62,69]];
  const apps=G.map(([appid,n],i)=>({appid,display_name:n,rt_last_time_played:now-i*9e5,BHasStoreCategory:c=>c===22}));
- apps.push({appid:99,display_name:'Ohne Antwort',rt_last_time_played:1,BHasStoreCategory:c=>c===22},{appid:98,display_name:'Tool',rt_last_time_played:1,BHasStoreCategory:()=>false});
+ apps.push({appid:99,display_name:'No answer',rt_last_time_played:1,BHasStoreCategory:c=>c===22},{appid:98,display_name:'Tool',rt_last_time_played:1,BHasStoreCategory:()=>false});
  const ov=id=>apps.find(a=>a.appid==id); appStore.GetAppOverviewByAppID=ov; W.appStore={allApps:apps,GetAppOverviewByAppID:ov};
  appDetailsStore.GetHeaderImages=a=>['data:image/svg+xml,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="460" height="215"><rect width="460" height="215" fill="hsl(${a.appid%360} 45% 32%)"/><text x="20" y="190" fill="white" font-size="34" font-family="sans-serif">${a.display_name.slice(0,20).replace(/[<&]/g,'')}</text></svg>`)];
  const W3=[{"strID": "FULL_CREW", "strName": "Full Crew", "strDescription": "", "strImage": "", "bHidden": true, "bAchieved": false, "rtUnlocked": 0, "flAchieved": 36.2, "flCurrentProgress": 0, "flMinProgress": 0, "flMaxProgress": 0}, {"strID": "TRIPLE_THREAT", "strName": "Triple Threat", "strDescription": "", "strImage": "", "bHidden": true, "bAchieved": false, "rtUnlocked": 0, "flAchieved": 23.9, "flCurrentProgress": 0, "flMinProgress": 0, "flMaxProgress": 0}, {"strID": "BRAWLER", "strName": "Brawler", "strDescription": "Defeat Olaf, the Skellige champion of unarmed combat.", "strImage": "", "bHidden": false, "bAchieved": false, "rtUnlocked": 0, "flAchieved": 32.6, "flCurrentProgress": 0, "flMinProgress": 0, "flMaxProgress": 0}, {"strID": "OVERKILL", "strName": "Overkill", "strDescription": "Make an opponent suffer from bleeding, poisoning and burning simultaneously. Do this 10 times.", "strImage": "", "bHidden": false, "bAchieved": false, "rtUnlocked": 0, "flAchieved": 51.3, "flCurrentProgress": 0, "flMinProgress": 0, "flMaxProgress": 0}, {"strID": "GWENT_MASTER", "strName": "Gwent Master", "strDescription": "Defeat Tybalt and win the gwent tournament held at the Passiflora.", "strImage": "", "bHidden": false, "bAchieved": false, "rtUnlocked": 0, "flAchieved": 51.0, "flCurrentProgress": 0, "flMinProgress": 0, "flMaxProgress": 0}]; SteamClient.Apps.GetMyAchievementsForApp=async()=>({result:1,data:{rgAchievements:W3}});
@@ -17,6 +17,6 @@
  appAchievementProgressCache.m_CMInterface={GetServiceTransport:()=>tr,steamid:{ConvertTo64BitString:()=>'76561197960287930'}};
  appAchievementProgressCache.SaveCacheFile=()=>{};
  SP_REACTDOM.render?.name; document.body.innerHTML='<div id="t" style="position:fixed;inset:0;font-family:\'Motiva Sans\',Arial,sans-serif"></div>';
- const R=SP_REACTDOM.createRoot(document.getElementById('t')); R.render(SP_REACT.createElement(PLUGIN_LIST.erfolge.Page)); W.__R=R;
+ const R=SP_REACTDOM.createRoot(document.getElementById('t')); R.render(SP_REACT.createElement(PLUGIN_LIST.achievements.Page)); W.__R=R;
  await new Promise(r=>setTimeout(r,1800)); return document.getElementById('t').innerText.slice(0,700)+'\n'+JSON.stringify(W.__calls).slice(0,900);
 })()

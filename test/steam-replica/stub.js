@@ -3,11 +3,11 @@
 'SteamClient.User.GetLoginUsers':async()=>[],
 'SteamClient.Storage.GetString':async()=>{throw Error('nf')},'SteamClient.MachineStorage.GetString':async()=>{throw Error('nf')},
 'SteamClient.RoamingStorage.GetJSON':async()=>{throw Error('nf')},'SteamClient.Storage.GetJSON':async()=>{throw Error('nf')},'SteamClient.MachineStorage.GetJSON':async()=>{throw Error('nf')},
-'SteamClient.Browser.GetBrowserID':()=>1,'SteamClient.Settings.GetCurrentLanguage':async()=>window.top.__lang||'german',
+'SteamClient.Browser.GetBrowserID':()=>1,'SteamClient.Settings.GetCurrentLanguage':async()=>window.top.__lang||'english',
 'SteamClient.InstallFolder.GetInstallFolders':async()=>[],'SteamClient.Browser.GetSteamBrowserID':()=>1,
 };
 const games=window.__games=[[427520,'Factorio',5400,1],[730,'Counter-Strike 2',61000,1],[294100,'RimWorld',300,0],[1145360,'Hades',0,0],[413150,'Stardew Valley',2000,1],[367520,'Hollow Knight',45,0],[1245620,'ELDEN RING',900,1],[620,'Portal 2',700,0],[1086940,"Baldur's Gate 3",0,0],[570940,'DARK SOULS™: REMASTERED',12,0]];
-for(let i=0;i<60;i++)games.push([900000+i*10,'Testspiel '+String(i).padStart(2,'0'),i%3?i*30:0,0]);
+for(let i=0;i<60;i++)games.push([900000+i*10,'Test game '+String(i).padStart(2,'0'),i%3?i*30:0,0]);
 const overview=()=>({__p:{full_update:true,update_complete:true,removed_appid:[],app_overview:games.map(([appid,n,t,inst])=>({appid,display_name:n,sort_as:n.toLowerCase(),visible_in_game_list:true,app_type:1,subscribed_to:true,minutes_playtime_forever:t,rt_last_time_played:t?1766000000-appid*3:0,installed:!!inst,store_tag:[],store_category:[],per_client_data:[{clientid:'0',client_name:'x',display_status:inst?11:9,installed:!!inst,is_available_on_current_platform:true}],local_per_client_data:{clientid:'0',display_status:inst?11:9,installed:!!inst,is_available_on_current_platform:true}}))}});
 over['SteamClient.UI.GetUIMode']=async()=>window.__wt==0?4:7;
 over['SteamClient.UI.GetDesiredSteamUIWindows']=async()=>[{unID:1,windowType:window.__wt??5,nBrowserID:1,unPID:0,appid:0}];

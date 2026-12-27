@@ -1,5 +1,5 @@
-# Sucht installierte Spiele anderer Launcher und gibt sie als JSON aus. Liest nur.
-# Nur ASCII in dieser Datei: PowerShell 5 liest Skripte ohne BOM nicht als UTF-8.
+# Finds installed games of other launchers and prints them as JSON. Only reads.
+# Only ASCII in this file: PowerShell 5 does not read scripts without a BOM as UTF-8.
 param([string]$Data = $env:ProgramData, [string]$Hklm = 'HKLM:\SOFTWARE', [string]$Hkcu = 'HKCU:\SOFTWARE')
 $ErrorActionPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
@@ -11,7 +11,7 @@ $launchers = @{}
 
 function Read-Json($file) { [IO.File]::ReadAllText($file) | ConvertFrom-Json }
 
-# Nimmt ein Spiel auf, wenn sein Ordner da ist. Fehlt nur das Laufwerk, gilt es als vorhanden, aber nicht erreichbar.
+# Adds a game if its folder exists. If only the drive is missing, it counts as present but out of reach.
 function Add-Game($launcher, $id, $name, $dir, $target, $arguments, $icon, $minutes) {
   $key = "${launcher}:$id"
   if (!$name -or !$dir -or $games.key -contains $key) { return }
@@ -24,7 +24,7 @@ function Add-Game($launcher, $id, $name, $dir, $target, $arguments, $icon, $minu
   [void]$games.Add([ordered]@{ key = $key; launcher = $launcher; name = "$name".Trim(); dir = $dir; target = $target; args = "$arguments"; icon = $icon; minutes = $minutes })
 }
 
-# Ein Fehler bei einem Launcher darf die anderen nicht aufhalten.
+# An error with one launcher must not hold up the others.
 function Search($launcher, [scriptblock]$code) {
   try { $launchers[$launcher] = [bool](& $code) } catch { [void]$failed.Add($launcher) }
 }
@@ -40,12 +40,12 @@ Search 'epic' {
   foreach ($f in Get-ChildItem "$epic\EpicGamesLauncher\Data\Manifests\*.item") {
     $m = Read-Json $f.FullName
     if ($m.bIsIncompleteInstall -or $m.CatalogNamespace -eq 'ue') { continue }
-    if ($m.MainGameAppName -and $m.MainGameAppName -ne $m.AppName) { continue } # Zusatzinhalt
+    if ($m.MainGameAppName -and $m.MainGameAppName -ne $m.AppName) { continue } # add-on
     if ($m.AppCategories -and $m.AppCategories -notcontains 'games') { continue }
     $exe = if ($m.LaunchExecutable) { Join-Path $m.InstallLocation $m.LaunchExecutable }
     Add-Game 'epic' $m.AppName $m.DisplayName $m.InstallLocation "com.epicgames.launcher://apps/$($m.CatalogNamespace):$($m.CatalogItemId):$($m.AppName)?action=launch&silent=true" '' $exe 5
   }
-  # Die Manifeste fehlen manchmal, diese Liste und der Windows-Eintrag bleiben dann.
+  # The manifests are sometimes missing, this list and the Windows entry remain.
   $list = "$epic\UnrealEngineLauncher\LauncherInstalled.dat"
   if (Test-Path $list) {
     foreach ($m in (Read-Json $list).InstallationList) {
@@ -87,7 +87,7 @@ Search 'ea' {
 Search 'battlestate' {
   $bsg = $apps | Where-Object name -like 'Battlestate Games Launcher*' | Select-Object -First 1
   if ($bsg) {
-    # Nur der Launcher wird geoeffnet, gestartet wird dort von Hand.
+    # Only the launcher is opened, the game is started there by hand.
     foreach ($a in $apps | Where-Object { $_.id -like 'EscapeFromTarkov*' -and (Test-Path -LiteralPath "$($_.icon)") }) {
       Add-Game 'battlestate' $a.id $a.name $a.dir (Join-Path $bsg.dir 'BsgLauncher.exe') '' $a.icon 15
     }
@@ -111,7 +111,7 @@ Search 'battlenet' {
 
 Search 'riot' {
   $riot = "$Data\Riot Games"
-  # Mit Suchmuster, denn die Datei enthaelt leere Schluessel und PowerShell 5 lehnt sie deshalb ab.
+  # With a pattern, because the file contains empty keys and PowerShell 5 rejects it for that.
   $client = if ((Test-Path "$riot\RiotClientInstalls.json") -and [IO.File]::ReadAllText("$riot\RiotClientInstalls.json") -match '"rc_default"\s*:\s*"([^"]+)"') { $Matches[1] }
   if ($client) {
     foreach ($a in $apps | Where-Object { $_.id -match '^Riot Game (?!Riot_Client)' }) {

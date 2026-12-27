@@ -1,13 +1,13 @@
-// Wird von Steam über wscript.exe gestartet: öffnet das Spiel über seinen Launcher und bleibt, solange es läuft.
-// So zeigt Steam „läuft“ an und zählt die Spielzeit. Geöffnet wird über den Windows-Explorer, damit der Launcher nicht
-// zu Steam gehört. Sonst hinge sich Steams Overlay in ihn und in Spiele mit Anti-Cheat.
-// Argumente: Ziel (Adresse oder Programm), dessen Argumente (' statt "), Spielordner, Minuten bis zum Aufgeben.
+// Started by Steam through wscript.exe: opens the game through its launcher and stays as long as the game runs.
+// That way Steam shows "running" and counts the play time. The game is opened through Windows Explorer, so that the
+// launcher does not belong to Steam. Otherwise Steam's overlay would hook into it and into games with anti-cheat.
+// Arguments: target (address or program), its arguments (' instead of "), game folder, minutes until giving up.
 var arg = WScript.Arguments;
 var target = arg(0), extra = arg(1).replace(/'/g, '"'), folder = arg(2).toLowerCase() + "\\", minutes = Number(arg(3));
 var shell = new ActiveXObject("WScript.Shell");
 
 var web = /^[a-z0-9.]+:\/\//i.test(target);
-var link = shell.CreateShortcut(shell.ExpandEnvironmentStrings("%TEMP%") + "\\sidecar-launcher" + (web ? ".url" : ".lnk"));
+var link = shell.CreateShortcut(shell.ExpandEnvironmentStrings("%TEMP%") + "\\omnivapor-launcher" + (web ? ".url" : ".lnk"));
 link.TargetPath = target;
 if (!web) {
   link.Arguments = extra;
@@ -24,7 +24,7 @@ function running() {
   }
   return false;
 }
-// Zwischen Startprogramm und Spiel kann kurz nichts laufen, deshalb erst nach drei leeren Blicken aufhören.
+// Between the starter and the game there may be a moment with nothing running, so only stop after three empty looks.
 var seen = false, empty = 0, end = new Date().getTime() + minutes * 60000;
 while (seen ? empty < 3 : new Date().getTime() < end) {
   if (running()) {

@@ -1,69 +1,68 @@
 (() => {
-  const NAME = "erfolge", ROUTE = "/sidecar-erfolge";
-  const api = window.MILLENNIUM_API, React = window.SP_REACT;
+  const NAME = "achievements", ROUTE = "/omnivapor-achievements";
+  const api = omnivapor.api, React = window.SP_REACT;
   const { createElement: h, Fragment, useState, useEffect, useMemo, useReducer } = React;
-  const self = ((window.PLUGIN_LIST ||= {})[NAME] ||= {});
   const descriptions = api.callable(NAME, "Descriptions");
-  const store = "sidecar-erfolge";
+  const store = "omnivapor-achievements";
 
-  // Die Seite spricht dieselbe Sprache wie Steam. Deutsch und Englisch sind übersetzt.
+  // The page speaks the same language as Steam. English and German are available.
   let language = "english";
   const texts = {
-    title: ["Erfolge", "Achievements"],
-    almost: ["Fast fertig", "Almost done"],
-    started: ["Angefangen", "In progress"],
-    untouched: ["Noch nichts", "Not started"],
-    complete: ["Komplett", "Completed"],
-    all: ["Alle", "All"],
-    almostHint: ["Ab 75 % oder mit höchstens 3 offenen", "75% and up, or 3 or fewer to go"],
-    search: ["Spiel suchen", "Search games"],
-    sortPercent: ["Fortschritt", "Progress"],
-    sortLeft: ["Wenigste offen", "Fewest left"],
-    sortPlayed: ["Zuletzt gespielt", "Last played"],
+    title: ["Achievements", "Erfolge"],
+    almost: ["Almost done", "Fast fertig"],
+    started: ["In progress", "Angefangen"],
+    untouched: ["Not started", "Noch nichts"],
+    complete: ["Completed", "Komplett"],
+    all: ["All", "Alle"],
+    almostHint: ["75% and up, or 3 or fewer to go", "Ab 75 % oder mit höchstens 3 offenen"],
+    search: ["Search games", "Spiel suchen"],
+    sortPercent: ["Progress", "Fortschritt"],
+    sortLeft: ["Fewest left", "Wenigste offen"],
+    sortPlayed: ["Last played", "Zuletzt gespielt"],
     sortName: ["Name", "Name"],
-    unlocked: ["freigeschaltet", "unlocked"],
-    games: [(n) => (n === 1 ? "1 Spiel komplett" : `${n} Spiele komplett`), (n) => (n === 1 ? "1 game completed" : `${n} games completed`)],
-    left: [(n) => (n === 1 ? "noch 1" : `noch ${n}`), (n) => `${n} to go`],
-    loading: ["Fortschritt wird geladen", "Loading progress"],
-    loadingGame: ["Achievements werden geladen", "Loading achievements"],
-    incomplete: ["Steam hat nicht für alle Spiele geantwortet.", "Steam did not answer for all games."],
-    retry: ["Nochmal versuchen", "Try again"],
-    none: ["Hier passt gerade kein Spiel.", "No games match."],
-    failed: ["Steam hat die Achievements nicht geliefert.", "Steam did not return the achievements."],
-    back: ["Alle Spiele", "All games"],
-    open: ["In der Bibliothek zeigen", "Show in library"],
-    guides: ["Alle Guides", "All guides"],
-    missing: ["Fehlt noch", "Still missing"],
-    done: ["Schon geschafft", "Already unlocked"],
-    easiest: ["Die häufigsten zuerst", "Most common first"],
-    reveal: ["Versteckte aufdecken", "Reveal hidden"],
-    hidden: ["Versteckt", "Hidden"],
-    show: ["Beschreibung zeigen", "Show description"],
-    noText: ["Steam hat dazu keine Beschreibung.", "Steam has no description for this one."],
-    how: ["So geht's", "How to get it"],
-    close: ["Schließen", "Close"],
-    searching: ["Guides werden durchsucht", "Searching guides"],
-    noTip: ["In den beliebtesten Guides steht dazu nichts.", "The most popular guides do not mention it."],
-    tipFailed: ["Steam hat keine Guides geliefert.", "Steam did not return any guides."],
-    openGuide: ["Guide öffnen", "Open guide"],
-    searchGuides: ["In allen Guides suchen", "Search all guides"],
-    players: [(p) => `${p} der Spieler`, (p) => `${p} of players`],
+    unlocked: ["unlocked", "freigeschaltet"],
+    games: [(n) => (n === 1 ? "1 game completed" : `${n} games completed`), (n) => (n === 1 ? "1 Spiel komplett" : `${n} Spiele komplett`)],
+    left: [(n) => `${n} to go`, (n) => (n === 1 ? "noch 1" : `noch ${n}`)],
+    loading: ["Loading progress", "Fortschritt wird geladen"],
+    loadingGame: ["Loading achievements", "Achievements werden geladen"],
+    incomplete: ["Steam did not answer for all games.", "Steam hat nicht für alle Spiele geantwortet."],
+    retry: ["Try again", "Nochmal versuchen"],
+    none: ["No games match.", "Hier passt gerade kein Spiel."],
+    failed: ["Steam did not return the achievements.", "Steam hat die Achievements nicht geliefert."],
+    back: ["All games", "Alle Spiele"],
+    open: ["Show in library", "In der Bibliothek zeigen"],
+    guides: ["All guides", "Alle Guides"],
+    missing: ["Still missing", "Fehlt noch"],
+    done: ["Already unlocked", "Schon geschafft"],
+    easiest: ["Most common first", "Die häufigsten zuerst"],
+    reveal: ["Reveal hidden", "Versteckte aufdecken"],
+    hidden: ["Hidden", "Versteckt"],
+    show: ["Show description", "Beschreibung zeigen"],
+    noText: ["Steam has no description for this one.", "Steam hat dazu keine Beschreibung."],
+    how: ["How to get it", "So geht's"],
+    close: ["Close", "Schließen"],
+    searching: ["Searching guides", "Guides werden durchsucht"],
+    noTip: ["The most popular guides do not mention it.", "In den beliebtesten Guides steht dazu nichts."],
+    tipFailed: ["Steam did not return any guides.", "Steam hat keine Guides geliefert."],
+    openGuide: ["Open guide", "Guide öffnen"],
+    searchGuides: ["Search all guides", "In allen Guides suchen"],
+    players: [(p) => `${p} of players`, (p) => `${p} der Spieler`],
   };
-  const t = (key) => texts[key][language === "german" ? 0 : 1];
+  const t = (key) => texts[key][language === "german" ? 1 : 0];
   const locale = () => (language === "german" ? "de" : "en");
   const percent = (n) => `${n.toLocaleString(locale(), { maximumFractionDigits: n < 10 ? 1 : 0 })}${locale() === "de" ? "\u00a0" : ""}%`;
 
-  // ---- Daten aus Steam
+  // ---- Data from Steam
 
   const progressCache = () => window.appAchievementProgressCache;
   const progressOf = (appid) => progressCache()?.m_achievementProgress?.mapCache.get(appid);
-  const ACHIEVEMENTS = 22; // Shop-Kategorie „Steam-Errungenschaften“
+  const ACHIEVEMENTS = 22; // store category "Steam Achievements"
   const games = () => (window.appStore?.allApps ?? []).filter((a) => a.BHasStoreCategory?.(ACHIEVEMENTS));
   const isAlmost = (p) => p.unlocked > 0 && p.unlocked < p.total && (p.percentage >= 75 || (p.total - p.unlocked <= 3 && p.percentage >= 50));
 
-  // Zu manchen Spielen kennt Steam keinen Fortschritt. Danach wird nur einmal gefragt.
+  // Steam knows no progress for some games. They are only asked about once.
   const unknown = new Set();
-  /** Lässt Steam fehlenden oder veralteten Fortschritt nachladen. Liefert true, wenn eine Antwort ausblieb. */
+  /** Makes Steam load missing or outdated progress. Returns true if an answer never came. */
   async function loadProgress(update, alive) {
     const cache = progressCache();
     if (!cache) return true;
@@ -77,7 +76,7 @@
       const waiting = () => part.filter((a) => cache.m_mapQueuedCacheMisses.has(a.appid));
       for (const a of part) cache.QueueCacheUpdate(a.appid);
       for (let n = 0; n < 60 && waiting().length; n++) await sleep(250);
-      // Steam hält gescheiterte Anfragen sonst für laufend und fragt nie wieder.
+      // Otherwise Steam believes that failed requests are still running and never asks again.
       const left = waiting();
       for (const a of left) cache.m_mapQueuedCacheMisses.delete(a.appid);
       if (left.length) lost = true;
@@ -100,13 +99,13 @@
   const guideService = () => (found.guides ??= service("QueryFiles", "GetSubSectionData"));
   const playerService = () => (found.player ??= service("GetGameAchievements", "GetAchievementsProgress"));
   async function ask(target, method, body) {
-    if (!target) throw new Error(`${method} fehlt in dieser Steam-Version`);
+    if (!target) throw new Error(`${method} is missing in this Steam version`);
     const r = await target[method](progressCache().m_CMInterface.GetServiceTransport(), body);
     if (r.GetEResult() !== 1) throw new Error(`${method}: ${r.GetEResult()}`);
     return r.Body().toObject();
   }
 
-  /** Alle Achievements eines Spiels, bei versteckten mit Beschreibung. */
+  /** All achievements of a game, hidden ones with their description. */
   async function loadGame(appid) {
     const r = await SteamClient.Apps.GetMyAchievementsForApp(String(appid));
     if (r.result !== 1) throw new Error(`GetMyAchievementsForApp: ${r.result}`);
@@ -124,19 +123,19 @@
     }));
     const empty = () => list.filter((a) => !a.text);
     if (empty().length) {
-      const local = await descriptions({ appid: String(appid), language }).catch((e) => (console.warn("[Erfolge]", e), {}));
+      const local = await descriptions({ appid: String(appid), language }).catch((e) => (console.warn("[Achievements]", e), {}));
       const known = typeof local === "string" ? JSON.parse(local) : local;
       for (const a of empty()) a.text = known?.[a.id] ?? "";
     }
     if (empty().length) {
-      const d = await ask(playerService(), "GetGameAchievements", { appid, language }).catch((e) => (console.warn("[Erfolge]", e), {}));
+      const d = await ask(playerService(), "GetGameAchievements", { appid, language }).catch((e) => (console.warn("[Achievements]", e), {}));
       const known = new Map(d.achievements?.map((a) => [a.internal_name, a.localized_desc]));
       for (const a of empty()) a.text = known.get(a.id) ?? "";
     }
     return list;
   }
 
-  // ---- Tipps aus Guides
+  // ---- Tips from guides
 
   const plain = (s) =>
     (s ?? "")
@@ -155,8 +154,8 @@
   const lineEnd = (text, from) => (text.indexOf("\n", from) + 1 || text.length + 1) - 1;
 
   /**
-   * Sucht in den Abschnitten eines Guides die Stelle zu einem Achievement.
-   * Sie endet, wo das nächste Achievement beginnt. Reine Aufzählungen und beiläufige Nennungen zählen nicht.
+   * Finds the passage about an achievement in the sections of a guide.
+   * It ends where the next achievement begins. Mere lists and passing mentions do not count.
    */
   function findTip(sections, achievement, others) {
     const LIMIT = 700;
@@ -171,10 +170,10 @@
       if (title.search(wordy(name)) >= 0) spots.push({ from: 0, to: 0, title: true });
       for (const { from, to, title: byTitle } of spots) {
         const line = text.slice(to, lineEnd(text, to));
-        if (!byTitle && next.filter((n) => line.search(n) >= 0).length > 1) continue; // Aufzählung
+        if (!byTitle && next.filter((n) => line.search(n) >= 0).length > 1) continue; // a list
         let end = Math.min(text.length, to + LIMIT);
         for (const n of next) {
-          // Nur eine Überschrift beendet die Stelle, keine Erwähnung mitten im Satz.
+          // Only a heading ends the passage, not a mention in the middle of a sentence.
           for (const m of text.slice(to, end).matchAll(n)) {
             const before = text.slice(0, to + m.index);
             if (/(^|\n)[^\p{L}\p{N}\n]*(\d+[^\p{L}\n]*)?$/u.test(before)) {
@@ -219,7 +218,7 @@
         ...more,
       })
     ).publishedfiledetails ?? [];
-  /** Die beliebtesten Achievement-Guides, erst in Steams Sprache, dann auf Englisch. */
+  /** The most popular achievement guides, first in Steam's language, then in English. */
   const popularGuides = (appid) =>
     remember(guideLists, appid, async () => {
       const all = [];
@@ -233,7 +232,7 @@
     });
 
   async function loadTips(appid, achievement, names) {
-    // Die gezielte Suche ist ein Zusatz, ohne sie bleiben die beliebtesten Guides.
+    // The targeted search is an extra, without it the most popular guides remain.
     const [popular, direct] = await Promise.all([
       popularGuides(appid),
       query(appid, [], { query_type: BY_TEXT, search_text: achievement.name, numperpage: 5 }).catch(() => []),
@@ -253,68 +252,69 @@
   const guideUrl = (id) => `https://steamcommunity.com/sharedfiles/filedetails/?id=${id}`;
   const searchUrl = (appid, name) => `https://steamcommunity.com/app/${appid}/guides/${name ? `?searchText=${encodeURIComponent(name)}` : ""}`;
 
-  // ---- Oberfläche
+  // ---- Interface
 
+  // The second name is the one used until version 1.0.
   const saved = () => {
     try {
-      return JSON.parse(localStorage.getItem(store)) ?? {};
+      return JSON.parse(localStorage.getItem(store) ?? localStorage.getItem("sidecar-erfolge")) ?? {};
     } catch {
       return {};
     }
   };
   const save = (change) => localStorage.setItem(store, JSON.stringify({ ...saved(), ...change }));
-  // Bleibt erhalten, wenn man die Seite kurz verlässt.
+  // Kept when the page is left for a moment.
   const view = { appid: null, scroll: 0, filter: "almost", sort: "percent", text: "", ...saved() };
   view.appid = null;
 
   const CSS = `
-.erf{position:absolute;inset:0;overflow-y:auto;background:var(--rl-grund,#171d25);color:var(--rl-text,#dfe3e6);font-size:14px;line-height:1.45;user-select:text}
-.erf *{box-sizing:border-box}
-.erf-in{max-width:1080px;margin:0 auto;padding:28px 32px 64px}
-.erf h1{margin:0;font-size:26px;font-weight:700;line-height:1.2;color:#fff}
-.erf h2{margin:32px 0 4px;font-size:17px;font-weight:700;color:#fff}
-.erf-dim{color:var(--rl-text-2,#a3adb8)}
-.erf-num{font-variant-numeric:tabular-nums}
-.erf-bar{height:6px;border-radius:3px;background:rgba(255,255,255,.12);overflow:hidden}
-.erf-bar>i{display:block;height:100%;border-radius:3px;background:var(--rl-akzent,#1a9fff)}
-.erf button{font:inherit;color:inherit;border:0;background:rgba(255,255,255,.08);border-radius:8px;padding:7px 13px;cursor:pointer;white-space:nowrap}
-.erf button:hover{background:rgba(255,255,255,.15)}
-.erf button:focus-visible,.erf input:focus-visible,.erf select:focus-visible{outline:2px solid var(--rl-akzent,#1a9fff);outline-offset:2px}
-.erf button.on{background:#fff;color:#14181d}
-.erf button.link{background:none;padding:4px 0;color:var(--rl-text-2,#a3adb8);text-decoration:underline;text-underline-offset:3px}
-.erf button.link:hover{color:#fff}
-.erf-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:22px 0 6px}
-.erf-tools input,.erf-tools select{font:inherit;color:#fff;background:rgba(255,255,255,.08);border:0;border-radius:8px;padding:7px 12px;min-width:0}
-.erf-tools input{width:190px;margin-left:auto}
-.erf-tools option{background:#1d232b;color:#fff}
-.erf-tools input::placeholder{color:var(--rl-text-2,#a3adb8)}
-.erf-game{display:grid!important;grid-template-columns:104px minmax(0,1fr) 190px 78px;gap:18px;align-items:center;width:100%;text-align:left;background:none!important;border-radius:10px!important;padding:9px 12px!important;margin:0 -12px;width:calc(100% + 24px)!important}
-.erf-game:hover{background:rgba(255,255,255,.07)!important}
-.erf-art{width:104px;height:49px;border-radius:6px;object-fit:cover;background:rgba(255,255,255,.06);display:block}
-.erf-name{font-weight:600;font-size:15px;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.erf-right{text-align:right}
-.erf-head{display:flex;gap:20px;align-items:center;margin:18px 0 0}
-.erf-head .erf-art{width:184px;height:86px;border-radius:8px}
-.erf-head>div{flex:1;min-width:0}
-.erf-row{display:grid;grid-template-columns:52px minmax(0,1fr) auto;gap:16px;padding:14px 0;border-top:1px solid rgba(255,255,255,.08)}
-.erf-row>img{width:52px;height:52px;border-radius:6px;background:rgba(255,255,255,.06)}
-.erf-row .erf-name{white-space:normal}
-.erf-tag{font-size:12px;font-weight:600;border:1px solid rgba(255,255,255,.28);border-radius:5px;padding:0 6px;margin-left:8px;color:var(--rl-text-2,#a3adb8);white-space:nowrap}
-.erf-count{display:grid;grid-template-columns:minmax(0,220px) auto;gap:10px;align-items:center;margin-top:8px}
-.erf-tips{grid-column:2/-1;background:rgba(255,255,255,.055);border-radius:10px;padding:14px 16px;max-width:760px}
-.erf-tip+.erf-tip{margin-top:16px;padding-top:16px;border-top:1px solid rgba(255,255,255,.1)}
-.erf-tip p{margin:4px 0 8px;white-space:pre-line;overflow-wrap:anywhere}
-.erf-note{padding:36px 0}
-@media (max-width:820px){.erf-in{padding:20px 20px 48px}.erf-game{grid-template-columns:84px minmax(0,1fr) 70px}.erf-game .erf-mid{display:none}.erf-art{width:84px;height:40px}.erf-tools input{margin-left:0;flex:1}}
+.ach{position:absolute;inset:0;overflow-y:auto;background:var(--rl-ground,#171d25);color:var(--rl-text,#dfe3e6);font-size:14px;line-height:1.45;user-select:text}
+.ach *{box-sizing:border-box}
+.ach-in{max-width:1080px;margin:0 auto;padding:28px 32px 64px}
+.ach h1{margin:0;font-size:26px;font-weight:700;line-height:1.2;color:#fff}
+.ach h2{margin:32px 0 4px;font-size:17px;font-weight:700;color:#fff}
+.ach-dim{color:var(--rl-text-2,#a3adb8)}
+.ach-num{font-variant-numeric:tabular-nums}
+.ach-bar{height:6px;border-radius:3px;background:rgba(255,255,255,.12);overflow:hidden}
+.ach-bar>i{display:block;height:100%;border-radius:3px;background:var(--rl-accent,#1a9fff)}
+.ach button{font:inherit;color:inherit;border:0;background:rgba(255,255,255,.08);border-radius:8px;padding:7px 13px;cursor:pointer;white-space:nowrap}
+.ach button:hover{background:rgba(255,255,255,.15)}
+.ach button:focus-visible,.ach input:focus-visible,.ach select:focus-visible{outline:2px solid var(--rl-accent,#1a9fff);outline-offset:2px}
+.ach button.on{background:#fff;color:#14181d}
+.ach button.link{background:none;padding:4px 0;color:var(--rl-text-2,#a3adb8);text-decoration:underline;text-underline-offset:3px}
+.ach button.link:hover{color:#fff}
+.ach-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:22px 0 6px}
+.ach-tools input,.ach-tools select{font:inherit;color:#fff;background:rgba(255,255,255,.08);border:0;border-radius:8px;padding:7px 12px;min-width:0}
+.ach-tools input{width:190px;margin-left:auto}
+.ach-tools option{background:#1d232b;color:#fff}
+.ach-tools input::placeholder{color:var(--rl-text-2,#a3adb8)}
+.ach-game{display:grid!important;grid-template-columns:104px minmax(0,1fr) 190px 78px;gap:18px;align-items:center;width:100%;text-align:left;background:none!important;border-radius:10px!important;padding:9px 12px!important;margin:0 -12px;width:calc(100% + 24px)!important}
+.ach-game:hover{background:rgba(255,255,255,.07)!important}
+.ach-art{width:104px;height:49px;border-radius:6px;object-fit:cover;background:rgba(255,255,255,.06);display:block}
+.ach-name{font-weight:600;font-size:15px;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ach-right{text-align:right}
+.ach-head{display:flex;gap:20px;align-items:center;margin:18px 0 0}
+.ach-head .ach-art{width:184px;height:86px;border-radius:8px}
+.ach-head>div{flex:1;min-width:0}
+.ach-row{display:grid;grid-template-columns:52px minmax(0,1fr) auto;gap:16px;padding:14px 0;border-top:1px solid rgba(255,255,255,.08)}
+.ach-row>img{width:52px;height:52px;border-radius:6px;background:rgba(255,255,255,.06)}
+.ach-row .ach-name{white-space:normal}
+.ach-tag{font-size:12px;font-weight:600;border:1px solid rgba(255,255,255,.28);border-radius:5px;padding:0 6px;margin-left:8px;color:var(--rl-text-2,#a3adb8);white-space:nowrap}
+.ach-count{display:grid;grid-template-columns:minmax(0,220px) auto;gap:10px;align-items:center;margin-top:8px}
+.ach-tips{grid-column:2/-1;background:rgba(255,255,255,.055);border-radius:10px;padding:14px 16px;max-width:760px}
+.ach-tip+.ach-tip{margin-top:16px;padding-top:16px;border-top:1px solid rgba(255,255,255,.1)}
+.ach-tip p{margin:4px 0 8px;white-space:pre-line;overflow-wrap:anywhere}
+.ach-note{padding:36px 0}
+@media (max-width:820px){.ach-in{padding:20px 20px 48px}.ach-game{grid-template-columns:84px minmax(0,1fr) 70px}.ach-game .ach-mid{display:none}.ach-art{width:84px;height:40px}.ach-tools input{margin-left:0;flex:1}}
 `;
 
   const button = (label, onClick, props) => h("button", { type: "button", onClick, ...props }, label);
-  const Bar = ({ value }) => h("div", { className: "erf-bar" }, h("i", { style: { width: `${Math.max(0, Math.min(100, value))}%` } }));
+  const Bar = ({ value }) => h("div", { className: "ach-bar" }, h("i", { style: { width: `${Math.max(0, Math.min(100, value))}%` } }));
   const Art = ({ app }) => {
     const [tried, setTried] = useState(0);
     const sources = useMemo(() => window.appDetailsStore?.GetHeaderImages?.(app) ?? [], [app]);
     const src = sources[tried];
-    return src ? h("img", { className: "erf-art", src, alt: "", loading: "lazy", onError: () => setTried(tried + 1) }) : h("div", { className: "erf-art" });
+    return src ? h("img", { className: "ach-art", src, alt: "", loading: "lazy", onError: () => setTried(tried + 1) }) : h("div", { className: "ach-art" });
   };
 
   const filters = {
@@ -341,7 +341,7 @@
       let on = true;
       setBusy(true);
       loadProgress(update, () => on)
-        .then((l) => on && setLost(l), (e) => console.error("[Erfolge]", e))
+        .then((l) => on && setLost(l), (e) => console.error("[Achievements]", e))
         .finally(() => on && setBusy(false));
       return () => void (on = false);
     }, [round]);
@@ -360,10 +360,10 @@
       Fragment,
       null,
       h("h1", null, t("title")),
-      h("div", { className: "erf-dim erf-num" }, `${sum.toLocaleString(locale())} ${t("unlocked")}, ${t("games")(all.filter((g) => filters.complete(g.p)).length)}`),
+      h("div", { className: "ach-dim ach-num" }, `${sum.toLocaleString(locale())} ${t("unlocked")}, ${t("games")(all.filter((g) => filters.complete(g.p)).length)}`),
       h(
         "div",
-        { className: "erf-tools" },
+        { className: "ach-tools" },
         Object.keys(filters).map((k) =>
           button(`${t(k)} ${all.filter((g) => filters[k](g.p)).length}`, () => set({ filter: k }), { key: k, className: view.filter === k ? "on" : "", "aria-pressed": view.filter === k }),
         ),
@@ -374,19 +374,19 @@
           [["percent", "sortPercent"], ["left", "sortLeft"], ["played", "sortPlayed"], ["name", "sortName"]].map(([k, label]) => h("option", { key: k, value: k }, t(label))),
         ),
       ),
-      h("div", { className: "erf-dim", style: { minHeight: 34, paddingTop: 4 } }, busy ? `${t("loading")} …` : view.filter === "almost" ? t("almostHint") : ""),
+      h("div", { className: "ach-dim", style: { minHeight: 34, paddingTop: 4 } }, busy ? `${t("loading")} …` : view.filter === "almost" ? t("almostHint") : ""),
       shown.map(({ app, p }) =>
         h(
           "button",
-          { key: app.appid, type: "button", className: "erf-game", onClick: () => open(app.appid) },
+          { key: app.appid, type: "button", className: "ach-game", onClick: () => open(app.appid) },
           h(Art, { app }),
-          h("div", { className: "erf-name" }, app.display_name),
-          h("div", { className: "erf-mid" }, h(Bar, { value: p.percentage }), h("div", { className: "erf-dim erf-num", style: { marginTop: 4 } }, `${p.unlocked} / ${p.total}`)),
-          h("div", { className: "erf-right erf-num" }, h("div", null, percent(Math.floor(p.percentage))), p.unlocked < p.total && h("div", { className: "erf-dim" }, t("left")(p.total - p.unlocked))),
+          h("div", { className: "ach-name" }, app.display_name),
+          h("div", { className: "ach-mid" }, h(Bar, { value: p.percentage }), h("div", { className: "ach-dim ach-num", style: { marginTop: 4 } }, `${p.unlocked} / ${p.total}`)),
+          h("div", { className: "ach-right ach-num" }, h("div", null, percent(Math.floor(p.percentage))), p.unlocked < p.total && h("div", { className: "ach-dim" }, t("left")(p.total - p.unlocked))),
         ),
       ),
-      !shown.length && !busy && h("div", { className: "erf-dim erf-note" }, t("none")),
-      !busy && lost && h("div", { className: "erf-dim", style: { marginTop: 24 } }, t("incomplete"), " ", button(t("retry"), again, { className: "link" })),
+      !shown.length && !busy && h("div", { className: "ach-dim ach-note" }, t("none")),
+      !busy && lost && h("div", { className: "ach-dim", style: { marginTop: 24 } }, t("incomplete"), " ", button(t("retry"), again, { className: "link" })),
     );
   }
 
@@ -396,16 +396,16 @@
       let on = true;
       loadTips(appid, achievement, names).then(
         (tips) => on && setState({ tips }),
-        (e) => (console.warn("[Erfolge]", e), on && setState({ failed: true, tips: [] })),
+        (e) => (console.warn("[Achievements]", e), on && setState({ failed: true, tips: [] })),
       );
       return () => void (on = false);
     }, [appid, achievement.id]);
     return h(
       "div",
-      { className: "erf-tips" },
+      { className: "ach-tips" },
       !state && `${t("searching")} …`,
       state?.tips.map((tip) =>
-        h("div", { key: tip.id, className: "erf-tip" }, h("strong", null, tip.title), h("p", null, tip.text), button(t("openGuide"), () => openWeb(guideUrl(tip.id)))),
+        h("div", { key: tip.id, className: "ach-tip" }, h("strong", null, tip.title), h("p", null, tip.text), button(t("openGuide"), () => openWeb(guideUrl(tip.id)))),
       ),
       state && !state.tips.length && h("div", { style: { marginBottom: 8 } }, t(state.failed ? "tipFailed" : "noTip")),
       state && h("div", { style: { marginTop: 8 } }, button(t("searchGuides"), () => openWeb(searchUrl(appid, achievement.name)), { className: "link" })),
@@ -419,20 +419,20 @@
     const day = a.done && a.when ? new Date(a.when * 1000).toLocaleDateString(locale(), { dateStyle: "medium" }) : null;
     return h(
       "div",
-      { className: "erf-row" },
+      { className: "ach-row" },
       h("img", { src: a.image, alt: "", loading: "lazy" }),
       h(
         "div",
         null,
-        h("div", { className: "erf-name" }, a.name, a.hidden && h("span", { className: "erf-tag" }, t("hidden"))),
-        covered ? button(t("show"), () => setShown(true), { className: "link" }) : h("div", { className: "erf-dim" }, a.text || t("noText")),
-        !a.done && a.goal > 1 && h("div", { className: "erf-count erf-num" }, h(Bar, { value: (100 * a.now) / a.goal }), `${a.now.toLocaleString(locale())} / ${a.goal.toLocaleString(locale())}`),
+        h("div", { className: "ach-name" }, a.name, a.hidden && h("span", { className: "ach-tag" }, t("hidden"))),
+        covered ? button(t("show"), () => setShown(true), { className: "link" }) : h("div", { className: "ach-dim" }, a.text || t("noText")),
+        !a.done && a.goal > 1 && h("div", { className: "ach-count ach-num" }, h(Bar, { value: (100 * a.now) / a.goal }), `${a.now.toLocaleString(locale())} / ${a.goal.toLocaleString(locale())}`),
       ),
       h(
         "div",
-        { className: "erf-right" },
+        { className: "ach-right" },
         !a.done && button(t(tips ? "close" : "how"), () => setTips(!tips), { "aria-expanded": tips }),
-        h("div", { className: "erf-dim erf-num", style: { marginTop: 4 } }, day ?? t("players")(percent(a.rarity))),
+        h("div", { className: "ach-dim ach-num", style: { marginTop: 4 } }, day ?? t("players")(percent(a.rarity))),
       ),
       tips && h(Tips, { appid, achievement: a, names }),
     );
@@ -447,7 +447,7 @@
     useEffect(() => {
       let on = true;
       setFailed(false);
-      loadGame(appid).then((l) => on && setList(l), (e) => (console.error("[Erfolge]", e), on && setFailed(true)));
+      loadGame(appid).then((l) => on && setList(l), (e) => (console.error("[Achievements]", e), on && setFailed(true)));
       return () => void (on = false);
     }, [appid, round]);
     useEffect(() => {
@@ -465,27 +465,27 @@
       button(`‹ ${t("back")}`, back),
       h(
         "div",
-        { className: "erf-head" },
+        { className: "ach-head" },
         h(Art, { app }),
         h(
           "div",
           null,
           h("h1", null, app.display_name),
-          list && h("div", { className: "erf-dim erf-num", style: { margin: "4px 0 10px" } }, `${done.length} / ${list.length}, ${percent(Math.floor(share))}`),
+          list && h("div", { className: "ach-dim ach-num", style: { margin: "4px 0 10px" } }, `${done.length} / ${list.length}, ${percent(Math.floor(share))}`),
           list && h(Bar, { value: share }),
         ),
       ),
       h(
         "div",
-        { className: "erf-tools" },
+        { className: "ach-tools" },
         button(t("open"), () => api.Navigation.Navigate(`/library/app/${appid}`)),
         button(t("guides"), () => openWeb(searchUrl(appid))),
         open.some((a) => a.hidden) &&
           button(t("reveal"), () => (save({ reveal: !reveal }), setReveal(!reveal)), { className: reveal ? "on" : "", "aria-pressed": reveal }),
       ),
-      failed && h("div", { className: "erf-note" }, t("failed"), " ", button(t("retry"), again)),
-      !list && !failed && h("div", { className: "erf-dim erf-note" }, `${t("loadingGame")} …`),
-      open.length > 0 && h(Fragment, null, h("h2", null, `${t("missing")} (${open.length})`), h("div", { className: "erf-dim", style: { marginBottom: 12 } }, t("easiest")), rows(open)),
+      failed && h("div", { className: "ach-note" }, t("failed"), " ", button(t("retry"), again)),
+      !list && !failed && h("div", { className: "ach-dim ach-note" }, `${t("loadingGame")} …`),
+      open.length > 0 && h(Fragment, null, h("h2", null, `${t("missing")} (${open.length})`), h("div", { className: "ach-dim", style: { marginBottom: 12 } }, t("easiest")), rows(open)),
       done.length > 0 && h(Fragment, null, h("h2", { style: { marginBottom: 12 } }, `${t("done")} (${done.length})`), rows(done)),
     );
   }
@@ -502,13 +502,13 @@
     };
     return h(
       "div",
-      { className: "erf", ref: box },
+      { className: "ach", ref: box },
       h("style", null, CSS),
-      h("div", { className: "erf-in" }, appid ? h(Game, { key: appid, appid, back: () => go(null) }) : h(Games, { open: go })),
+      h("div", { className: "ach-in" }, appid ? h(Game, { key: appid, appid, back: () => go(null) }) : h(Games, { open: go })),
     );
   }
 
-  /** Ergänzt im Menü unter „Bibliothek“ einen Eintrag. */
+  /** Adds an entry to the menu below "Library". */
   function addMenuItem() {
     const runtime = window.SP_JSX_FACTORY;
     const add = (args) => {
@@ -521,7 +521,7 @@
       }
     };
     for (const f of ["jsx", "jsxs"]) api.beforePatch(runtime, f, add);
-    window.MILLENNIUM_STEAM_FORCE_RERENDER?.();
+    omnivapor.rerender();
   }
 
   const start = async () => {
@@ -531,7 +531,6 @@
     addMenuItem();
   };
 
-  Object.assign(self, { default: start, findTip, Page, __millennium_internal_plugin_name_do_not_use_or_change__: NAME });
-  start().catch((e) => console.error("[Erfolge]", e));
-  window.MILLENNIUM_BACKEND_IPC?.postMessage(1, { pluginName: NAME });
+  omnivapor.register({ findTip, Page });
+  start().catch((e) => console.error("[Achievements]", e));
 })();
