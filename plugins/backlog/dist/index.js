@@ -1,5 +1,6 @@
 // Backlog: mark games as "to play", "playing" or "done", with notes of your own.
 // Written by hand, no build step. Runs in the SharedJSContext and draws into Steam's main window.
+// Big Picture has its own part at the end, because everything there has to work with a controller.
 const NAME = "backlog";
 const api = omnivapor.api;
 
@@ -14,6 +15,7 @@ const GERMAN = {
   "Every game has a status.": "Alle Spiele haben einen Status.",
   "No game is marked “{}” yet. You can sort games in under “No status”.": "Noch kein Spiel ist „{}“. Unter „Ohne Status“ kannst du Spiele einsortieren.",
   "Close": "Schließen",
+  "Today": "Heute", "Change status": "Status ändern", "Show game": "Spiel zeigen", "Previous tab": "Tab zurück", "Next tab": "Tab vor",
   "What should I play today?": "Was spiele ich heute?", "Selection": "Auswahl", "Anything": "Egal", "Continue": "Weiterspielen", "Start new": "Neu anfangen",
   "Installed only": "Nur installierte", "Play": "Spielen", "Install": "Installieren", "Something else": "Etwas anderes",
   "Last played {}": "Zuletzt gespielt {}", "Not in your backlog yet": "Noch nicht im Backlog",
@@ -138,6 +140,22 @@ function change(id, part) {
       problem = "Not saved. Is Omnivapor still running?";
     })
     .then(changed);
+}
+
+/** All games by status, sorted by name. */
+function groups() {
+  const g = { open: [], playing: [], done: [], none: [] };
+  for (const [id, e] of Object.entries(entries)) (g[e.s] ?? g.none).push(Number(id));
+  for (const a of window.appStore?.allApps ?? []) if (isGame(a) && !entries[a.appid]) g.none.push(a.appid);
+  const by = new Intl.Collator(locale(), { numeric: true });
+  for (const l of Object.values(g)) l.sort((a, b) => by.compare(title(a), title(b)));
+  return g;
+}
+
+/** "12 hrs played" */
+function played(id) {
+  const app = overview(id), hours = (app?.minutes_playtime_forever ?? 0) / 60;
+  return !app ? t("Not in your library") : hours > 0 ? t("{} hrs played", hours.toLocaleString(locale(), { maximumFractionDigits: hours < 10 ? 1 : 0 })) : t("Never played");
 }
 
 /* ---------- Suggestion ---------- */
@@ -416,14 +434,6 @@ function attach(popup) {
       type: "text", placeholder: t("Search for a game or note"), "aria-label": t("Search"),
       oninput: () => { query = search.value.trim().toLocaleLowerCase(); limit = 100; draw(); },
     });
-    const groups = () => {
-      const g = { open: [], playing: [], done: [], none: [] };
-      for (const [id, e] of Object.entries(entries)) (g[e.s] ?? g.none).push(Number(id));
-      for (const a of window.appStore?.allApps ?? []) if (isGame(a) && !entries[a.appid]) g.none.push(a.appid);
-      const by = new Intl.Collator(locale(), { numeric: true });
-      for (const l of Object.values(g)) l.sort((a, b) => by.compare(title(a), title(b)));
-      return g;
-    };
     const go = (id) => {
       closeAll();
       showGame(id);
@@ -431,8 +441,6 @@ function attach(popup) {
     const row = (id) => {
       const app = overview(id), src = app && window.appStore.GetIconURLForApp?.(app);
       const pic = src ? el(doc, "img", { src, alt: "", loading: "lazy", onerror: () => pic.replaceWith(el(doc, "i")) }) : el(doc, "i");
-      const hours = (app?.minutes_playtime_forever ?? 0) / 60;
-      const time = !app ? t("Not in your library") : hours > 0 ? t("{} hrs played", hours.toLocaleString(locale(), { maximumFractionDigits: hours < 10 ? 1 : 0 })) : t("Never played");
       const text = entries[id]?.n;
       const note = el(doc, "div", { class: "bl-note" });
       note.append(el(doc, "button", {
@@ -445,7 +453,7 @@ function attach(popup) {
         },
       }, text || t("Add a note")));
       return el(doc, "div", { class: "bl-row", "data-app": id }, pic,
-        el(doc, "div", {}, el(doc, "button", { type: "button", class: "bl-name", onclick: () => go(id) }, title(id)), el(doc, "div", { class: "bl-time" }, time)),
+        el(doc, "div", {}, el(doc, "button", { type: "button", class: "bl-name", onclick: () => go(id) }, title(id)), el(doc, "div", { class: "bl-time" }, played(id))),
         states(doc, id), note);
     };
     // The list stands still between press and release, otherwise the click would hit nothing.
@@ -570,6 +578,236 @@ function attach(popup) {
   draw();
 }
 
+/* ---------- Big Picture ---------- */
+
+const BIG_CSS = `
+.blb,.blb *{box-sizing:border-box}
+.blb svg{width:20px;height:20px;flex:none}
+.blb-button{display:flex;align-items:center;gap:10px;height:48px;padding:0 16px;margin-right:10px;border-radius:2px;background:rgba(255,255,255,.1);color:#fff;font-size:16px;white-space:nowrap;cursor:pointer}
+.blb-button svg,.blb-tab svg,.blb-state svg,.blb-why svg{color:var(--c)}
+.blb-button.gpfocus,.blb-tab.gpfocus,.blb-state.gpfocus,.blb-do.gpfocus{background:#fff;color:#14171b}
+.blb-page{position:absolute;inset:0;display:flex;flex-direction:column;padding:calc(var(--basicui-header-height,40px) + 16px) 36px var(--gamepadui-current-footer-height,42px);background:#14171c;color:#e8e9eb;font-size:16px;line-height:1.4}
+.blb-page h1{margin:0;font-size:26px;font-weight:700;line-height:1.2;color:#fff}
+.blb-tabs{display:flex;gap:8px;margin:14px 0 12px;flex:none}
+.blb-tab,.blb-state,.blb-do{display:flex;align-items:center;justify-content:center;gap:9px;padding:9px 16px;border-radius:20px;background:rgba(255,255,255,.07);color:#c9cdd3;cursor:pointer;white-space:nowrap}
+.blb-tab.on{background:rgba(255,255,255,.24);color:#fff}
+.blb-tab.gpfocus.on{background:#fff;color:#14171b}
+.blb-count{font-variant-numeric:tabular-nums;opacity:.75}
+.blb-list{flex:1;min-height:0;overflow-y:auto;margin:0 -12px;padding:4px 12px 24px;scroll-padding:24px 0}
+.blb-row{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:2px 16px;align-items:center;padding:11px 14px;border-radius:6px;cursor:pointer}
+.blb-row.gpfocus{background:rgba(255,255,255,.14)}
+.blb-row>img,.blb-row>i{width:40px;height:40px;border-radius:4px;background:#2b3038;display:block}
+.blb-name{font-weight:600;font-size:18px;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.blb-dim{color:#a9afb8}
+.blb-text{color:#c9cdd3;white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.blb-row .blb-text{grid-column:2/-1}
+.blb-empty{padding:56px 0;text-align:center;color:#a9afb8}
+.blb-bad{color:#ff9d8a}
+.blb-states{display:flex;gap:10px;margin:16px 0 18px}
+.blb-state,.blb-do{flex:1;padding:13px 16px;border-radius:4px;background:rgba(255,255,255,.1);color:#fff}
+.blb-state.on{background:rgba(255,255,255,.26)}
+.blb-state.gpfocus{background:#fff;color:#14171b}
+.blb-today{display:grid;grid-template-columns:minmax(0,520px) minmax(0,1fr);gap:32px;align-items:center}
+.blb-art{aspect-ratio:460/215;border-radius:6px;overflow:hidden;background:#2b3038;display:flex;align-items:center;justify-content:center;color:#5d6570}
+.blb-art img{width:100%;height:100%;object-fit:cover;display:block}
+.blb-art svg{width:56px;height:56px}
+.blb-today .blb-name{font-size:28px;white-space:normal}
+.blb-why{display:flex;align-items:center;gap:8px;color:#a9afb8;margin:6px 0 10px}
+.blb-does{display:flex;gap:10px;margin-top:18px}
+.blb-do{flex:none;min-width:150px}
+.blb-do.go{background:#2f7d3b;font-weight:600}
+.blb-do.go.gpfocus{background:#fff}
+`;
+
+function bigPicture() {
+  const React = window.SP_REACT, F = api.Focusable;
+  const { createElement: h, useState, useEffect, useReducer, useMemo } = React;
+  const B = api.GamepadButton;
+  const ROUTE = "/omnivapor-backlog";
+  const missing = [["Focusable", F], ["showModal", api.showModal], ["ModalRoot", api.ModalRoot], ["TextField", api.TextField]].filter(([, x]) => !x).map(([n]) => n);
+  if (missing.length) return console.warn("[Backlog] Not in Big Picture, missing in this Steam version:", missing.join(", "));
+
+  const Icon = ({ svg }) => h("span", { style: { display: "flex" }, dangerouslySetInnerHTML: { __html: svg } }); // only for the fixed icons above
+  const useEntries = () => {
+    const [, update] = useReducer((n) => n + 1, 0);
+    useEffect(() => (listeners.add(update), () => void listeners.delete(update)), []);
+  };
+  const show = (id) => api.Navigation.Navigate(`/library/app/${id}`);
+
+  /* Status and note of one game */
+  // Steam's text field has one line and brings the on-screen keyboard. Line breaks from the desktop are kept as a sign.
+  const oneLine = (text) => text.replace(/\n/g, " ↵ ");
+  const manyLines = (text) => text.replace(/ ?↵ ?/g, "\n");
+  function Dialog({ id, all, closeModal }) {
+    useEntries();
+    const [note, setNote] = useState(() => oneLine(entries[id]?.n ?? ""));
+    const latest = React.useRef(null);
+    const flush = () => {
+      if (latest.current === null) return;
+      change(id, { n: manyLines(latest.current) });
+      latest.current = null;
+    };
+    useEffect(() => {
+      const timer = setTimeout(flush, 500);
+      return () => clearTimeout(timer);
+    }, [note]);
+    useEffect(() => flush, []);
+    return h(api.ModalRoot, { closeModal, onCancel: closeModal, onEscKeypress: closeModal },
+      h("div", { className: "blb", "data-app": id },
+        h("style", null, BIG_CSS),
+        h("div", { className: "blb-name", style: { fontSize: 22 } }, title(id)),
+        h(F, { className: "blb-states", "flow-children": "row" },
+          Object.entries(STATES).map(([k, s]) => h(F, {
+            key: k, className: `blb-state${entries[id]?.s === k ? " on" : ""}`, style: { "--c": s.color }, role: "button", "aria-pressed": entries[id]?.s === k, "data-state": k,
+            onActivate: () => change(id, { s: entries[id]?.s === k ? "" : k }),
+          }, h(Icon, { svg: s.icon }), t(s.label)))),
+        h(api.TextField, { label: t("Note"), value: note, onChange: (e) => { latest.current = e.target.value; setNote(e.target.value); } }),
+        problem && h("div", { className: "blb-bad", role: "status" }, t(problem)),
+        h(F, { className: "blb-does", "flow-children": "row" },
+          all && h(F, { className: "blb-do", role: "button", onActivate: () => { closeModal(); api.Navigation.Navigate(ROUTE); } }, t("Show all")),
+          h(F, { className: "blb-do", role: "button", onActivate: closeModal }, t("Close")))));
+  }
+  const edit = (id, all, win) => api.showModal(h(Dialog, { id, all }), win, { strTitle: "Backlog" });
+
+  /* Button on the game page, next to the controller settings */
+  function GameButton({ id }) {
+    useEntries();
+    const e = entries[id], s = STATES[e?.s] ?? NONE;
+    const label = t(s.label) + (e?.n ? ` · ${t("Note")}` : "");
+    return h(F, {
+      className: "blb blb-button", style: { "--c": s.color }, role: "button", "aria-label": `Backlog: ${label}`, onOKActionDescription: "Backlog",
+      onActivate: (ev) => edit(id, true, ev?.currentTarget?.ownerDocument?.defaultView),
+    }, h("style", null, BIG_CSS), h(Icon, { svg: s === NONE ? LIST_ICON : s.icon }), s === NONE && !e?.n ? "Backlog" : label);
+  }
+
+  /* Page with all games */
+  const Art = ({ app, header }) => {
+    const [tried, setTried] = useState(0);
+    const urls = useMemo(() => (header ? window.appDetailsStore?.GetHeaderImages?.(app) : [window.appStore?.GetIconURLForApp?.(app)])?.filter(Boolean) ?? [], [app]);
+    const src = app && urls[tried];
+    const img = src && h("img", { src, alt: "", loading: "lazy", onError: () => setTried(tried + 1) });
+    return header ? h("div", { className: "blb-art" }, img || h(Icon, { svg: DICE_ICON })) : img || h("i");
+  };
+  function Today() {
+    const [kind, setKind] = useState("any");
+    const [installed, setInstalled] = useState(false);
+    const [chosen, setChosen] = useState(0);
+    const ids = suggestions(kind, installed);
+    const id = ids.includes(chosen) ? chosen : ids[0];
+    const app = id ? overview(id) : null, e = entries[id], s = STATES[e?.s] ?? NONE;
+    const pill = (label, on, onActivate) => h(F, { key: label, className: `blb-tab${on ? " on" : ""}`, role: "button", "aria-pressed": on, onActivate }, t(label));
+    const last = app?.rt_last_time_played;
+    const empty = installed && suggestions(kind, false).length ? t("Nothing suitable is installed.")
+      : kind === "any" ? t("There is no game to suggest yet.")
+      : t("No game is marked “{}” yet. You can sort games in under “No status”.", t(STATES[kind].label));
+    return h(React.Fragment, null,
+      app ? h("div", { className: "blb-today" }, h(Art, { key: id, app, header: true }),
+        h("div", null,
+          h("div", { className: "blb-name" }, title(id)),
+          h("div", { className: "blb-why", style: { "--c": s.color } }, h(Icon, { svg: s.icon }),
+            [t(e?.s ? s.label : "Not in your backlog yet"), last ? t("Last played {}", ago(last)) : app.minutes_playtime_forever ? "" : t("Never played")].filter(Boolean).join(" · ")),
+          e?.n && h("div", { className: "blb-text", style: { WebkitLineClamp: 5 } }, e.n),
+          h(F, { className: "blb-does", "flow-children": "row" },
+            // For games that are not installed, Steam asks where to install them.
+            h(F, { className: "blb-do go", role: "button", autoFocus: true, onActivate: () => window.SteamClient.URL.ExecuteSteamURL(`steam://rungameid/${app.gameid || app.appid}`) }, t(isThere(app) ? "Play" : "Install")),
+            ids.length > 1 && h(F, { className: "blb-do", role: "button", onActivate: () => setChosen(ids[(ids.indexOf(id) + 1) % ids.length]) }, t("Something else")),
+            h(F, { className: "blb-do", role: "button", onActivate: () => show(id) }, t("Show game")))))
+        : h(F, { className: "blb-empty", focusable: true, noFocusRing: true, autoFocus: true }, empty),
+      h(F, { className: "blb-tabs", style: { marginTop: 28 }, "flow-children": "row" },
+        [["any", "Anything"], ["playing", "Continue"], ["open", "Start new"]].map(([k, label]) => pill(label, kind === k, () => setKind(k))),
+        pill("Installed only", installed, () => setInstalled(!installed))));
+  }
+  const TABS = ["today", "open", "playing", "done", "none"];
+  let kept = ""; // the last tab, for coming back from a game
+  function Page() {
+    useEntries();
+    const [tab, setTab] = useState(() => kept || ["open", "playing", "done", "none"].find((k) => groups()[k].length) || "none");
+    const [limit, setLimit] = useState(100);
+    const g = groups();
+    const go = (k) => { kept = k; setLimit(100); setTab(k); };
+    const step = (n) => go(TABS[(TABS.indexOf(tab) + n + TABS.length) % TABS.length]);
+    const row = (id, i) => {
+      const e = entries[id];
+      return h(F, {
+        key: id, className: "blb-row", role: "button", "data-app": id, autoFocus: i === 0,
+        onActivate: () => show(id), onOKActionDescription: t("Show game"),
+        onSecondaryButton: (ev) => edit(id, false, ev?.currentTarget?.ownerDocument?.defaultView), onSecondaryActionDescription: t("Change status"),
+      }, h(Art, { app: overview(id) }), h("div", { className: "blb-name" }, title(id)), h("div", { className: "blb-dim" }, played(id)),
+        e?.n && h("div", { className: "blb-text" }, e.n));
+    };
+    return h(F, {
+      className: "blb blb-page",
+      onButtonDown: (ev) => {
+        const n = { [B.BUMPER_LEFT]: -1, [B.BUMPER_RIGHT]: 1 }[ev.detail.button];
+        if (n) { ev.stopPropagation(); step(n); }
+      },
+      actionDescriptionMap: { [B.BUMPER_LEFT]: t("Previous tab"), [B.BUMPER_RIGHT]: t("Next tab") },
+    },
+      h("style", null, BIG_CSS),
+      h("h1", null, "Backlog"),
+      h(F, { className: "blb-tabs", role: "tablist", "flow-children": "row" }, TABS.map((k) => {
+        const s = k === "today" ? { label: "Today", color: "currentColor", icon: DICE_ICON } : STATES[k] ?? { ...NONE, label: "No status" };
+        return h(F, { key: k, className: `blb-tab${tab === k ? " on" : ""}`, style: { "--c": s.color }, role: "tab", "data-tab": k, "aria-selected": tab === k, onActivate: () => go(k) },
+          h(Icon, { svg: s.icon }), t(s.label), g[k] && h("span", { className: "blb-count" }, g[k].length));
+      })),
+      problem && h("div", { className: "blb-bad", role: "status" }, t(problem)),
+      h(F, { key: tab, className: "blb-list", "flow-children": "column" },
+        tab === "today" ? h(Today) : g[tab].slice(0, limit).map(row),
+        g[tab]?.length > limit && h(F, { className: "blb-do", role: "button", onActivate: () => setLimit(limit + 200) }, t("Show {} more", g[tab].length - limit)),
+        g[tab]?.length === 0 && h(F, { className: "blb-empty", focusable: true, noFocusRing: true, autoFocus: true }, tab === "none" ? t("Every game has a status.") : t("No game is marked “{}” yet. You can sort games in under “No status”.", t(STATES[tab].label)))));
+  }
+
+  /* Hook into the game page and the Steam menu. Both exist in Big Picture only. */
+  const buttons = (api.findClassModule((m) => m.AppButtons) ?? {}).AppButtons;
+  if (!buttons) console.warn("[Backlog] Not found in this Steam version: buttons of the game page in Big Picture");
+  const add = (args) => {
+    const p = args[1];
+    if (buttons && p?.className === buttons && Array.isArray(p.children) && !p.children.some((c) => c?.key === "backlog")) {
+      const id = p.children.find((c) => c?.props?.overview)?.props.overview.appid;
+      if (id) args[1] = { ...p, children: [h(GameButton, { key: "backlog", id }), ...p.children] };
+    } else if (p?.role === "menu") args[1] = withMenuItem(p, { key: "backlog", route: ROUTE, label: "Backlog", icon: h(Icon, { svg: LIST_ICON.replace("<svg ", '<svg width="100%" height="100%" ') }) });
+  };
+  watchElements(add);
+  api.routerHook.addRoute(ROUTE, Page);
+  omnivapor.rerender();
+}
+
+/**
+ * Runs `look` before every element that Steam creates. While Omnivapor redraws parts of Steam, it can put back
+ * an older version of these functions, and the hook is gone. So check now and then whether it is still there.
+ */
+function watchElements(look) {
+  const runtime = window.SP_JSX_FACTORY, probe = {};
+  let alive = false;
+  const hook = (args) => {
+    if (args[1] === probe) alive = true;
+    else look(args);
+  };
+  const check = () => {
+    for (const f of ["jsx", "jsxs"]) {
+      alive = false;
+      runtime[f]("a", probe);
+      if (!alive) api.beforePatch(runtime, f, hook);
+    }
+  };
+  check();
+  setInterval(check, 500);
+}
+
+/** Adds an entry below "Library" to the Steam menu of Big Picture. It looks and works like the one of the library. */
+function withMenuItem(menu, { key, ...item }) {
+  const add = (list) => {
+    const at = Array.isArray(list) ? list.findIndex((i) => i?.key === "library") : -1;
+    if (at < 0 || list.some((i) => i?.key === key)) return null;
+    const { type, props } = list[at];
+    return [...list.slice(0, at + 1), window.SP_REACT.createElement(type, { ...props, active: "if-within-route", ...item, key }), ...list.slice(at + 1)];
+  };
+  const { children } = menu;
+  const whole = add(children);
+  if (whole) return { ...menu, children: whole };
+  return Array.isArray(children) ? { ...menu, children: children.map((c) => add(c) ?? c) } : menu;
+}
+
 async function start() {
   german = (await within(window.SteamClient.Settings.GetCurrentLanguage(), 3000).catch(() => "")) === "german";
   entries = (await within(api.pluginConfig.getAll(NAME), 15000)) ?? {};
@@ -578,6 +816,11 @@ async function start() {
   for (const p of window.g_PopupManager.GetPopups()) desktop(p);
   // The window is still empty when it is created, Steam fills it shortly after.
   window.g_PopupManager.AddPopupCreatedCallback((p) => setTimeout(() => desktop(p)));
+  try {
+    bigPicture();
+  } catch (e) {
+    console.error("[Backlog] Big Picture:", e); // the desktop part works without it
+  }
 }
 
 await start();
