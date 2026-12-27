@@ -1,0 +1,7 @@
+{
+  "name": "playlog",
+  "common_name": "Play log",
+  "description": "Notes when you played what, for every day and week, games from other launchers included.",
+  "version": "1.0.0",
+  "useBackend": false
+}

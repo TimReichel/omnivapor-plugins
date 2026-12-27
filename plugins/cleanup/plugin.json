@@ -1,0 +1,7 @@
+{
+  "name": "cleanup",
+  "common_name": "Clean up",
+  "description": "Shows what takes up space on your drives and has not been played for long, and uninstalls several games at once.",
+  "version": "1.0.0",
+  "useBackend": false
+}

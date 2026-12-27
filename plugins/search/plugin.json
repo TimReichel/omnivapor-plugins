@@ -1,0 +1,7 @@
+{
+  "name": "search",
+  "common_name": "Search",
+  "description": "Ctrl+K finds games, collections and Steam pages from anywhere in the window and starts games right away.",
+  "version": "1.0.0",
+  "useBackend": false
+}
