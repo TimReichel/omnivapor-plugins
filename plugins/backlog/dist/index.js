@@ -14,6 +14,10 @@ const GERMAN = {
   "Every game has a status.": "Alle Spiele haben einen Status.",
   "No game is marked “{}” yet. You can sort games in under “No status”.": "Noch kein Spiel ist „{}“. Unter „Ohne Status“ kannst du Spiele einsortieren.",
   "Close": "Schließen",
+  "What should I play today?": "Was spiele ich heute?", "Selection": "Auswahl", "Anything": "Egal", "Continue": "Weiterspielen", "Start new": "Neu anfangen",
+  "Installed only": "Nur installierte", "Play": "Spielen", "Install": "Installieren", "Something else": "Etwas anderes",
+  "Last played {}": "Zuletzt gespielt {}", "Not in your backlog yet": "Noch nicht im Backlog",
+  "Nothing suitable is installed.": "Davon ist nichts installiert.", "There is no game to suggest yet.": "Es gibt noch kein Spiel zum Vorschlagen.",
 };
 let german = false;
 const t = (text, value) => ((german && GERMAN[text]) || text).replace("{}", () => value);
@@ -26,6 +30,7 @@ const STATES = {
   done: { label: "Done", color: "#74cf7c", icon: icon('<circle cx="8" cy="8" r="7" fill="currentColor" stroke="none"/><path d="M4.8 8.3 7 10.5l4.2-4.6" stroke="#14171b"/>') },
 };
 const NONE = { label: "Not marked", color: "currentColor", icon: icon('<circle cx="8" cy="8" r="6" stroke-dasharray="2.6 2.1"/>') };
+const DICE_ICON = icon('<rect x="2" y="2" width="12" height="12" rx="2.5"/><path d="M5.5 5.5h.01M10.5 5.5h.01M8 8h.01M5.5 10.5h.01M10.5 10.5h.01" stroke-linecap="round"/>');
 const LIST_ICON = icon('<path d="M2 4h1.6M2 8h1.6M2 12h1.6M6 4h8M6 8h8M6 12h8"/>');
 
 const image = (svg, color) => `url("data:image/svg+xml,${encodeURIComponent(svg.replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" ').replaceAll("currentColor", color))}")`;
@@ -71,6 +76,24 @@ const CSS = `
 .bl .bl-note .bl-add{color:#8d939c}
 .bl-empty{padding:48px 20px;text-align:center;color:#a9afb8}
 .bl-bad{color:#ff9d8a}
+.bl-today{inset:0;margin:auto;width:min(480px,calc(100vw - 48px));height:fit-content;max-height:calc(100vh - 64px);overflow-y:auto}
+.bl-pick{padding:0 20px 20px;display:grid;gap:14px}
+.bl-game{display:grid;gap:4px}
+.bl-art{aspect-ratio:460/215;border-radius:6px;overflow:hidden;background:#2b3038;margin-bottom:8px;display:flex;align-items:center;justify-content:center;color:#5d6570}
+.bl-art img{width:100%;height:100%;object-fit:cover;display:block}
+.bl .bl-art svg{width:48px;height:48px}
+.bl-game .bl-name{font-size:20px;line-height:1.3}
+.bl-why{display:flex;align-items:center;gap:6px;color:#a9afb8}
+.bl-why svg{color:var(--c)}
+.bl-said{margin-top:6px;white-space:pre-wrap;overflow-wrap:anywhere;color:#c9cdd3;max-height:8.4em;overflow-y:auto}
+.bl-does{display:flex;gap:8px}
+.bl-does button{flex:1;padding:10px;background:rgba(255,255,255,.1)}
+.bl-does button:hover{background:rgba(255,255,255,.18)}
+.bl .bl-go{background:#2f7d3b;color:#fff;font-weight:600}
+.bl .bl-go:hover{background:#37924a}
+.bl [hidden]{display:none}
+.bl-only{display:flex;align-items:center;gap:8px;cursor:pointer;color:#c9cdd3}
+.bl .bl-only input{width:16px;height:16px;margin:0;accent-color:#6cb4ff}
 .bl-open{display:flex;align-items:center;justify-content:center;width:32px;height:32px;margin-left:4px;flex:none;border-radius:2px;background:rgba(255,255,255,.07);color:#b8bcbf;cursor:pointer}
 .bl-open:hover{background:rgba(255,255,255,.16);color:#fff}
 .bl-open svg{width:18px;height:18px}
@@ -115,6 +138,48 @@ function change(id, part) {
       problem = "Not saved. Is Omnivapor still running?";
     })
     .then(changed);
+}
+
+/* ---------- Suggestion ---------- */
+
+const isGame = (a) => a.app_type === 1 || a.app_type === 1073741824; // games and ones added by hand
+const isThere = (a) => a.app_type === 1073741824 || !!a.installed; // Steam does not know whether shortcuts are installed
+
+/** Number between 0 and 1 that is always the same for the same text. */
+function chance(text) {
+  let h = 2166136261;
+  for (const c of text) h = Math.imul(h ^ c.codePointAt(0), 16777619);
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return (((h ^ (h >>> 16)) >>> 0) + 1) / 4294967298;
+}
+
+// Whoever still plays at 2 a.m. is not in a new day yet.
+const today = () => new Date(Date.now() - 5 * 3600000).toDateString();
+
+/** Games to suggest today, the best one first. The order stays the same all day.
+ *  kind: "any", "playing" or "open". Started and installed games come first more often. */
+function suggestions(kind, installed) {
+  const marked = Object.keys(entries).map(Number).filter((id) => overview(id) && (entries[id].s === "playing" || entries[id].s === "open"));
+  let ids = marked.filter((id) => kind === "any" || entries[id].s === kind);
+  // Without a backlog, the games that were never played help.
+  if (!marked.length && kind !== "playing") {
+    ids = (window.appStore?.allApps ?? []).filter((a) => isGame(a) && !entries[a.appid]?.s && !a.minutes_playtime_forever).map((a) => a.appid);
+  }
+  const day = today();
+  const rank = new Map(ids.map((id) => {
+    const weight = (entries[id]?.s === "playing" ? 3 : 1) * (isThere(overview(id)) ? 2 : 1);
+    return [id, chance(`${day}|${id}`) ** (1 / weight)];
+  }));
+  return ids.filter((id) => !installed || isThere(overview(id))).sort((a, b) => rank.get(b) - rank.get(a));
+}
+
+/** "yesterday", "3 weeks ago" */
+function ago(seconds) {
+  const midnight = (d) => new Date(d).setHours(0, 0, 0, 0);
+  const days = Math.max(0, Math.round((midnight(Date.now()) - midnight(seconds * 1000)) / 86400000));
+  const [n, unit] = days < 14 ? [days, "day"] : days < 60 ? [Math.floor(days / 7), "week"] : days < 730 ? [Math.floor(days / 30.5), "month"] : [Math.floor(days / 365), "year"];
+  return new Intl.RelativeTimeFormat(locale(), { numeric: "auto" }).format(-n, unit);
 }
 
 /* ---------- Building blocks ---------- */
@@ -235,6 +300,96 @@ function attach(popup) {
     if (pop && !pop.node.contains(e.target) && !e.target.closest?.(".bl-item")) closePop();
   }, true);
 
+  const showGame = (id) => window.SteamClient.URL.ExecuteSteamURL(`steam://nav/games/details/${overview(id)?.gameid || id}`);
+
+  /* What should I play today? */
+  let day = null;
+  let kind = "any", installed = false;
+  const closeToday = () => {
+    if (!day) return;
+    const d = day;
+    day = null;
+    listeners.delete(d.update);
+    d.node.remove();
+    d.back.remove();
+  };
+  const openToday = () => {
+    closePop();
+    closeAll();
+    closeToday();
+    let id = 0, shown = "";
+    const back = el(doc, "div", { class: "bl-back", onclick: () => closeToday() });
+    const game = el(doc, "div", { class: "bl-game", "aria-live": "polite" });
+    const kinds = el(doc, "div", { class: "bl-states", role: "group", "aria-label": t("Selection") },
+      ...[["any", "Anything"], ["playing", "Continue"], ["open", "Start new"]].map(([k, label]) => el(doc, "button", {
+        type: "button", "data-kind": k, onclick: () => { kind = k; id = 0; draw(); },
+      }, t(label))));
+    const only = el(doc, "input", { type: "checkbox", onchange: () => { installed = only.checked; draw(); } });
+    only.checked = installed;
+    const play = el(doc, "button", {
+      type: "button", class: "bl-go",
+      onclick: () => {
+        const app = overview(id);
+        closeToday();
+        // For games that are not installed, Steam asks where to install them.
+        if (app) window.SteamClient.URL.ExecuteSteamURL(`steam://rungameid/${app.gameid || app.appid}`);
+      },
+    });
+    const other = el(doc, "button", {
+      type: "button",
+      onclick: () => {
+        const ids = suggestions(kind, installed);
+        id = ids[(ids.indexOf(id) + 1) % ids.length];
+        draw();
+      },
+    }, t("Something else"));
+    const art = (app) => {
+      const box = el(doc, "div", { class: "bl-art", html: DICE_ICON });
+      const urls = [...(window.appDetailsStore?.GetHeaderImages?.(app) ?? [])];
+      const img = el(doc, "img", { alt: "", onload: () => box.replaceChildren(img), onerror: () => next() });
+      const next = () => { const src = urls.shift(); if (src) img.src = src; };
+      next();
+      return box;
+    };
+    const draw = () => {
+      const ids = suggestions(kind, installed);
+      if (!ids.includes(id)) id = ids[0] ?? 0;
+      for (const b of kinds.children) b.setAttribute("aria-pressed", String(b.dataset.kind === kind));
+      play.hidden = !id;
+      other.hidden = ids.length < 2;
+      const e = entries[id], app = id ? overview(id) : null;
+      if (app) play.textContent = t(isThere(app) ? "Play" : "Install");
+      // Only redraw what changed, otherwise the picture would flicker.
+      const key = `${id}|${e?.s}|${e?.n}|${kind}|${installed}`;
+      if (key === shown) return;
+      shown = key;
+      if (!app) {
+        const text = installed && suggestions(kind, false).length ? t("Nothing suitable is installed.")
+          : kind === "any" ? t("There is no game to suggest yet.")
+          : t("No game is marked “{}” yet. You can sort games in under “No status”.", t(STATES[kind].label));
+        return game.replaceChildren(el(doc, "div", { class: "bl-empty" }, text));
+      }
+      const s = STATES[e?.s] ?? NONE;
+      const last = app.rt_last_time_played;
+      const why = [t(e?.s ? s.label : "Not in your backlog yet"), last ? t("Last played {}", ago(last)) : app.minutes_playtime_forever ? "" : t("Never played")];
+      game.replaceChildren(art(app),
+        el(doc, "div", {}, el(doc, "button", { type: "button", class: "bl-name", onclick: () => { closeToday(); showGame(id); } }, title(id))),
+        el(doc, "div", { class: "bl-why", color: s.color }, el(doc, "span", { html: s.icon, style: "display:flex" }), why.filter(Boolean).join(" · ")),
+        ...(e?.n ? [el(doc, "div", { class: "bl-said" }, e.n)] : []));
+    };
+    const name = t("What should I play today?");
+    const node = guard(el(doc, "div", { class: "bl bl-today", role: "dialog", "aria-modal": "true", "aria-label": name },
+      el(doc, "div", { class: "bl-head" }, el(doc, "h2", {}, name),
+        button(doc, icon('<path d="m3.5 3.5 9 9m0-9-9 9"/>'), "", { "aria-label": t("Close"), onclick: () => closeToday() })),
+      el(doc, "div", { class: "bl-pick" }, kinds, game, el(doc, "div", { class: "bl-does" }, play, other),
+        el(doc, "label", { class: "bl-only" }, only, t("Installed only")))), () => closeToday());
+    day = { node, back, update: draw };
+    listeners.add(draw);
+    draw();
+    doc.body.append(back, node);
+    (play.hidden ? kinds.firstChild : play).focus();
+  };
+
   /* Overview of all games */
   let all = null;
   let tab = "open";
@@ -250,6 +405,7 @@ function attach(popup) {
   };
   const openAll = () => {
     closePop();
+    closeToday();
     closeAll();
     let query = "", limit = 100;
     const back = el(doc, "div", { class: "bl-back", onclick: () => closeAll() });
@@ -260,7 +416,6 @@ function attach(popup) {
       type: "text", placeholder: t("Search for a game or note"), "aria-label": t("Search"),
       oninput: () => { query = search.value.trim().toLocaleLowerCase(); limit = 100; draw(); },
     });
-    const isGame = (a) => a.app_type === 1 || a.app_type === 1073741824; // games and ones added by hand
     const groups = () => {
       const g = { open: [], playing: [], done: [], none: [] };
       for (const [id, e] of Object.entries(entries)) (g[e.s] ?? g.none).push(Number(id));
@@ -271,7 +426,7 @@ function attach(popup) {
     };
     const go = (id) => {
       closeAll();
-      window.SteamClient.URL.ExecuteSteamURL(`steam://nav/games/details/${overview(id)?.gameid || id}`);
+      showGame(id);
     };
     const row = (id) => {
       const app = overview(id), src = app && window.appStore.GetIconURLForApp?.(app);
@@ -388,14 +543,15 @@ function attach(popup) {
     }
   };
 
-  /* Button for the overview next to "Home" */
+  /* Buttons for the overview and the suggestion next to "Home" */
   const drawOpen = () => {
     const place = home.CollectionsButton && doc.querySelector(`.${home.CollectionsButton}`);
     if (!place || place.parentElement.querySelector(":scope > .bl-open")) return;
-    place.after(el(doc, "div", {
-      class: "bl-open", role: "button", tabindex: "0", title: "Backlog", "aria-label": "Backlog", html: LIST_ICON, onclick: () => openAll(),
-      onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); openAll(); } },
-    }));
+    const opener = (label, html, open) => el(doc, "div", {
+      class: "bl-open", role: "button", tabindex: "0", title: label, "aria-label": label, html, onclick: open,
+      onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); open(); } },
+    });
+    place.after(opener("Backlog", LIST_ICON, () => openAll()), opener(t("What should I play today?"), DICE_ICON, () => openToday()));
   };
 
   const draw = () => {
