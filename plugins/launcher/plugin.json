@@ -2,6 +2,6 @@
   "name": "launcher",
   "common_name": "Launcher",
   "description": "Shows installed games from Epic, Ubisoft, EA, Battlestate, Battle.net and Riot in the Steam library and starts them from there.",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "backendType": "lua"
 }

@@ -8,14 +8,24 @@ local omnivapor = require("omnivapor")
 
 local here = utils.get_backend_path()
 
---- The result of the search, plus the paths for the shortcuts.
-function Games()
+-- Programs of the launchers from the last search, for Open.
+local programs = {}
+
+local function search()
   -- cmd removes the outer pair of quotes.
   local out, code = utils.exec('"powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' .. fs.join(here, "search.ps1") .. '""')
   if not out or code ~= 0 then error("search failed: " .. tostring(code)) end
+  local text = utils.trim(out)
+  local result = json.decode(text)
+  programs = result.programs or {}
+  return text, result
+end
+
+--- The result of the search, plus the paths for the shortcuts.
+function Games()
   -- The result is passed on as text: empty lists would come back from Lua as empty objects.
   return json.encode({
-    found = utils.trim(out),
+    found = (search()),
     starter = fs.join(here, "start.js"),
     host = fs.join(utils.getenv("SystemRoot") or "C:\\Windows", "System32", "wscript.exe"),
   })
@@ -185,6 +195,108 @@ function Details(language, name)
       { "Guides", "https://steamcommunity.com/app/" .. id .. "/guides/" },
     },
   })
+end
+
+-- Updates. Every check returns { state, from, to, at, by }:
+-- state is "update", "current", or for estimates "likely" and "likelycurrent". Without a result, nothing is returned.
+
+local function battlenet(have)
+  local region = have.region or "us"
+  local versions = get("https://us.version.battle.net/v2/products/" .. utils.url_encode(have.product) .. "/versions")
+  local columns, at = {}, 0
+  for name in versions:match("^[^\r\n]+"):gmatch("[^|]+") do
+    at = at + 1
+    columns[name:match("^[^!]+")] = at
+  end
+  for line in versions:gmatch("[^\r\n]+") do
+    local row = {}
+    for value in (line .. "|"):gmatch("([^|]*)|") do row[#row + 1] = value end
+    if row[columns.Region] == region then
+      local current = row[columns.BuildConfig] == have.build
+      return { state = current and "current" or "update", from = have.version, to = row[columns.VersionsName] }
+    end
+  end
+end
+
+local function has(list, value)
+  for _, x in ipairs(list or {}) do if x == value then return true end end
+end
+
+local function short(version) return version and version:match("%d+%.[%d.]*%d") end
+
+local function riot(have)
+  local id = "keystone.products." .. have.product .. ".patchlines"
+  local config = json.decode(get("https://clientconfig.rpg.riotgames.com/api/v1/config/public?namespace=" .. id))[id .. "." .. have.line]
+  for _, c in ipairs(config.platforms.win.configurations) do
+    if c.id == have.region or has((c.region_data or {}).available_regions, have.region) then
+      if (c.patch_url or "") ~= "" then return { state = c.patch_url == have.build and "current" or "update" } end
+      for _, a in ipairs(c.patch_artifacts or {}) do
+        local s = a.patchsieve
+        if s then
+          local url = "https://sieve.services.riotcdn.net/api/v1/products/" .. s.product .. "/version-sets/" .. s.version_set .. "?q%5Bartifact_type_id%5D=" .. s.parameters.artifact_type_id .. "&q%5Bplatform%5D=" .. s.parameters.platform
+          local newest, mine
+          -- Not sorted. The newest one is also the one the Riot client downloads.
+          for _, r in ipairs(json.decode(get(url)).releases) do
+            if not newest or r.release.created_at > newest.release.created_at then newest = r end
+            if r.download.url == have.build then mine = r end
+          end
+          if not newest then return end
+          return { state = newest == mine and "current" or "update", from = mine and short(mine.compat_version.id), to = short(newest.compat_version.id) }
+        end
+      end
+    end
+  end
+end
+
+local function battlestate(have)
+  if not have.latest or not have.version then return end
+  return { state = have.version == have.latest and "current" or "update", from = have.version, to = have.latest, at = have.at, by = "launcher" }
+end
+
+-- Epic and Ubisoft only tell their own launchers about new versions. If the game is on Steam too, its patch notes
+-- there show whether something new came out since the files here were last changed.
+local PATCH = { [12] = true, [13] = true, [14] = true } -- small, normal and large update
+local function estimate(have, name)
+  local id = have.changed and appid(name)
+  if not id then return end
+  local newest = 0
+  for _, e in ipairs(json.decode(get("https://store.steampowered.com/events/ajaxgetpartnereventspageable/?clan_accountid=0&offset=0&count=100&l=english&appid=" .. id)).events or {}) do
+    if PATCH[e.event_type] then newest = math.max(newest, e.rtime32_start_time or 0) end
+  end
+  if newest == 0 then return end
+  -- Patch notes and files rarely appear in the same minute.
+  return { state = newest > have.changed + 86400 and "likely" or "likelycurrent", from = have.changed, to = newest, by = "steam" }
+end
+
+local checks = { battlenet = battlenet, riot = riot, battlestate = battlestate, epic = estimate, ubisoft = estimate }
+
+--- Whether the installed games are up to date, as { games = { { key, name, launcher, state, ... } } }.
+function Updates()
+  local _, found = search()
+  local out = {}
+  for _, g in ipairs(found.games or {}) do
+    local result
+    if checks[g.launcher] and type(g.have) == "table" then
+      local ok, value = pcall(checks[g.launcher], g.have, g.name)
+      if ok then result = value
+      else
+        logger:warn("Update check for " .. g.name .. ": " .. tostring(value))
+        result = { state = "failed" }
+      end
+    end
+    result = result or { state = "unknown" }
+    result.key, result.name, result.launcher = g.key, g.name, g.launcher
+    out[#out + 1] = result
+  end
+  return json.encode({ games = out })
+end
+
+--- Opens a launcher through Windows Explorer, so that it does not belong to Steam.
+function Open(launcher)
+  local program = programs[launcher]
+  if not program then return "{}" end
+  utils.exec('explorer.exe "' .. program .. '"')
+  return json.encode({ ok = true })
 end
 
 --- Cover from the website of a game that Steam does not have, as { data = Base64, logo, figure }.

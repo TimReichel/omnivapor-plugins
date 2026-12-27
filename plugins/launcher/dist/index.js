@@ -3,7 +3,7 @@
 const NAME = "launcher";
 const api = omnivapor.api;
 const { createElement: h, useReducer, useEffect } = window.SP_REACT;
-const [games, pictures, picture, icon, cover, details] = ["Games", "Pictures", "Picture", "Icon", "Cover", "Details"].map((f) => api.callable(NAME, f));
+const [games, pictures, picture, icon, cover, details, versions, openLauncher] = ["Games", "Pictures", "Picture", "Icon", "Cover", "Details", "Updates", "Open"].map((f) => api.callable(NAME, f));
 
 const LAUNCHERS = {
   epic: { name: "Epic Games", color: "#2f3640" },
@@ -28,6 +28,16 @@ const GERMAN = {
   "1 game added.": "1 Spiel hinzugefügt.", "{} games added.": "{} Spiele hinzugefügt.", "Everything is up to date.": "Alles auf dem neuesten Stand.",
   "Not added: {}.": "Nicht hinzugefügt: {}.", "Still without a picture: {}.": "Noch ohne Bild: {}.", "Not readable: {}.": "Nicht lesbar: {}.",
   "{} is in the library.": "{} ist in der Bibliothek.", "{} was removed from the library.": "{} ist aus der Bibliothek entfernt.",
+  "Updates": "Updates", "1 update": "1 Update", "{} updates": "{} Updates", "Update available": "Update verfügbar", "Probably out of date": "Wahrscheinlich veraltet",
+  "Up to date": "Aktuell", "Probably up to date": "Wahrscheinlich aktuell", "Cannot be checked": "Nicht prüfbar", "Paused": "Pausiert", "In the queue": "In der Warteschlange",
+  "Being updated": "Wird gerade aktualisiert", "Update failed": "Update fehlgeschlagen", "Updates are switched off": "Updates sind ausgeschaltet",
+  "{} → {}": "{} → {}", "As of {}": "Stand {}",
+  "Steam got an update on {}, your files are from {}": "Auf Steam kam am {} ein Update, deine Dateien sind vom {}",
+  "No update on Steam since your files from {}": "Auf Steam kam seit deinen Dateien vom {} kein Update",
+  "Last looked by the launcher on {}": "Zuletzt vom Launcher geprüft am {}", "{} does not tell others": "{} verrät es nur dem eigenen Launcher",
+  "No answer from the server": "Der Server antwortet nicht", "Open {}": "{} öffnen", "Open downloads": "Downloads öffnen",
+  "Checking …": "Wird geprüft …", "Checked at {}": "Geprüft um {}", "Check again": "Neu prüfen", "Close": "Schließen", "Every game is up to date.": "Alle Spiele sind aktuell.",
+  "Not checked yet": "Noch nicht geprüft", "The check did not work: {}": "Die Prüfung hat nicht geklappt: {}", "{} did not open.": "{} ließ sich nicht öffnen.",
   "Search again": "Neu suchen", "Not readable": "Nicht lesbar", "No games installed": "Keine Spiele installiert", "Not installed": "Nicht installiert",
 };
 let language = "english"; // the Lua part knows "english" and "german"
@@ -249,6 +259,151 @@ async function card(g, w, height, bare, image) {
   return c.toDataURL("image/png").split(",")[1];
 }
 
+/* ---------- Updates ---------- */
+
+let checked = null; // { at, games } of the last check
+let checking = null;
+let trouble = "";
+const watchers = new Set();
+const tell = () => watchers.forEach((f) => f());
+
+/** Asks whether the games are up to date. Several calls at the same time share one check. */
+function check() {
+  checking ??= within(versions(), 120000).then(JSON.parse).then((r) => {
+    checked = { at: Date.now(), games: list(r.games) };
+    trouble = "";
+  }).catch((e) => {
+    console.warn("[Launcher] Updates", e);
+    trouble = t("The check did not work: {}", e?.message ?? e);
+  }).then(() => {
+    checking = null;
+    tell();
+  });
+  tell();
+  return checking;
+}
+
+// Steam's own states in which an installed game waits for an update.
+const STEAM = { 6: "Being updated", 7: "Being updated", 18: "Paused", 19: "In the queue", 20: "Update available", 21: "Updates are switched off", 39: "Update failed" };
+function steamUpdates() {
+  return window.appStore.allApps.flatMap((a) => {
+    const mine = a.local_per_client_data;
+    const note = a.installed && !a.BIsShortcut() && (STEAM[mine?.display_status] ?? (mine?.update_available_but_disabled_by_app ? "Update available" : ""));
+    return note ? [{ id: a.appid, name: a.display_name, launcher: "steam", group: "update", text: t(note) }] : [];
+  });
+}
+
+const DAY = 86400;
+const day = (time) => new Date(time * 1000).toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" });
+/** Group and text for a result of the check. */
+function judge(g) {
+  const L = LAUNCHERS[g.launcher].name;
+  const from = g.from && String(g.from), to = g.to && String(g.to);
+  const step = from && to && from !== to ? t("{} → {}", from, to) : "";
+  if (g.state === "update") return { group: "update", text: step };
+  if (g.state === "likely") return { group: "likely", text: t("Steam got an update on {}, your files are from {}", day(g.to), day(g.from)) };
+  if (g.state === "likelycurrent") return { group: "current", text: t("No update on Steam since your files from {}", day(g.from)), guess: true };
+  if (g.state === "failed") return { group: "unknown", text: t("No answer from the server") };
+  if (g.state !== "current") return { group: "unknown", text: t("{} does not tell others", L) };
+  // What the launcher found out itself gets old when it is not opened.
+  if (g.by === "launcher" && Date.now() / 1000 - g.at > 3 * DAY) return { group: "unknown", text: t("Last looked by the launcher on {}", day(g.at)) };
+  return { group: "current", text: g.by === "launcher" ? t("As of {}", day(g.at)) : "" };
+}
+
+/** All games with their state, those from Steam only if they wait for an update. */
+function overall() {
+  const others = (checked?.games ?? []).filter((g) => LAUNCHERS[g.launcher] && !entry(g.key)?.off)
+    .map((g) => ({ ...judge(g), name: g.name, launcher: g.launcher, id: entry(g.key)?.id }));
+  const by = new Intl.Collator(locale(), { numeric: true });
+  return [...steamUpdates(), ...others].sort((a, b) => by.compare(a.name, b.name));
+}
+
+const ARROW = "M8 2.5v7.5m-3.2-3L8 10.2 11.2 7M3 13.2h10";
+function svg(doc, path) {
+  const ns = "http://www.w3.org/2000/svg", s = doc.createElementNS(ns, "svg"), p = doc.createElementNS(ns, "path");
+  for (const [k, v] of Object.entries({ viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", "stroke-width": "1.8", "aria-hidden": "true" })) s.setAttribute(k, v);
+  p.setAttribute("d", path);
+  s.append(p);
+  return s;
+}
+
+/** Button that opens the launcher, or Steam's downloads. */
+function opener(doc, launcher) {
+  if (launcher === "steam") return el(doc, "button", { type: "button", onclick: () => window.SteamClient.URL.ExecuteSteamURL("steam://open/downloads") }, t("Open downloads"));
+  const L = LAUNCHERS[launcher].name;
+  return el(doc, "button", {
+    type: "button",
+    onclick: async () => {
+      const r = await within(openLauncher({ launcher }), 15000).then(JSON.parse).catch(() => ({}));
+      trouble = r.ok ? "" : t("{} did not open.", L);
+      tell();
+    },
+  }, t("Open {}", L));
+}
+
+const GROUPS = { update: "Update available", likely: "Probably out of date", unknown: "Cannot be checked", current: "Up to date" };
+
+/** The overview as a window inside Steam's window. Returns a function that closes it. */
+function showUpdates(doc, closed) {
+  const before = doc.activeElement;
+  const rows = el(doc, "div", { class: "lu-rows" }), info = el(doc, "span", { role: "status" });
+  const again = el(doc, "button", { type: "button", onclick: () => check() }, t("Check again"));
+  const draw = () => {
+    info.textContent = checking ? t("Checking …") : trouble || (checked ? t("Checked at {}", new Date(checked.at).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" })) : t("Not checked yet"));
+    again.disabled = !!checking;
+    const all = overall(), top = rows.scrollTop;
+    // The focus must not get lost when the list is built again.
+    const focus = [...rows.querySelectorAll("button")].indexOf(doc.activeElement);
+    rows.replaceChildren(...Object.entries(GROUPS).flatMap(([group, title]) => {
+      const some = all.filter((g) => g.group === group);
+      return some.length ? [el(doc, "section", { "data-group": group }, el(doc, "h3", {}, t(title), el(doc, "span", {}, String(some.length))), ...some.map((g) => row(g)))] : [];
+    }));
+    if (checked && !all.some((g) => g.group !== "current")) rows.prepend(el(doc, "p", { class: "lu-fine" }, t("Every game is up to date.")));
+    rows.scrollTop = top;
+    if (focus >= 0) rows.querySelectorAll("button")[focus]?.focus({ preventScroll: true });
+  };
+  const row = (g) => {
+    const app = g.id && overview(g.id), src = app && window.appStore.GetIconURLForApp?.(app);
+    const pic = src ? el(doc, "img", { src, alt: "", onerror: () => pic.replaceWith(el(doc, "i")) }) : el(doc, "i");
+    const go = () => { close(); window.SteamClient.URL.ExecuteSteamURL(`steam://nav/games/details/${app.gameid}`); };
+    const where = g.launcher === "steam" ? "Steam" : LAUNCHERS[g.launcher].name;
+    return el(doc, "div", { class: "lu-row" }, pic,
+      el(doc, "div", {}, app ? el(doc, "button", { type: "button", class: "lu-name", onclick: go }, g.name) : el(doc, "span", { class: "lu-name" }, g.name),
+        el(doc, "div", { class: "lu-text" }, [where, g.guess && t("Probably up to date"), g.text].filter(Boolean).join(" · "))),
+      g.group !== "current" && opener(doc, g.launcher));
+  };
+  const back = el(doc, "div", { class: "lu-back", onclick: () => close() });
+  const box = el(doc, "div", { class: "lu", role: "dialog", "aria-modal": "true", "aria-label": t("Updates") },
+    el(doc, "div", { class: "lu-head" }, el(doc, "h2", {}, t("Updates")), info, again,
+      el(doc, "button", { type: "button", class: "lu-close", "aria-label": t("Close"), onclick: () => close() }, svg(doc, "m3.5 3.5 9 9m0-9-9 9"))), rows);
+  // Steam listens for keys in the whole window.
+  for (const type of ["keydown", "keyup", "keypress", "wheel", "contextmenu"]) box.addEventListener(type, (e) => {
+    if (type === "keydown" && e.key === "Escape") close();
+    e.stopPropagation();
+  });
+  const close = () => {
+    watchers.delete(draw);
+    box.remove();
+    back.remove();
+    before?.focus?.({ preventScroll: true });
+    closed();
+  };
+  watchers.add(draw);
+  doc.body.append(back, box);
+  trouble = "";
+  draw();
+  again.focus();
+  if (!checked || Date.now() - checked.at > 60000) check();
+  return close;
+}
+
+/** Line on the game page if there is something new for the game. */
+function hint(doc, key) {
+  const g = checked?.games.find((x) => x.key === key), j = g && judge(g);
+  if (j?.group !== "update" && j?.group !== "likely") return "";
+  return el(doc, "div", { class: "lp-new" }, el(doc, "strong", {}, t(GROUPS[j.group])), j.text && el(doc, "span", {}, j.text), opener(doc, g.launcher));
+}
+
 /* ---------- Game page ---------- */
 
 const PAGE_CSS = `
@@ -281,6 +436,38 @@ const PAGE_CSS = `
 .lp-links{display:grid;gap:2px;border-top:1px solid rgba(255,255,255,.1);padding-top:10px}
 .lp .lp-links button{text-align:left;padding:7px 8px;margin:0 -8px;border-radius:4px;color:#fff}
 .lp .lp-links button:hover{background:rgba(255,255,255,.1)}
+.lp-update:empty{display:none}
+.lp-new{display:grid;gap:4px;border-left:3px solid #59bf40;padding-left:12px}
+.lp-new strong{color:#fff;font-weight:600}
+.lp-new span{color:#a3a9b2;font-size:13px;overflow-wrap:anywhere}
+.lp .lp-new button,.lu button:not(.lu-name,.lu-close){color:#fff;background:rgba(255,255,255,.12);border-radius:4px;padding:7px 12px;justify-self:start}
+.lp .lp-new button{margin-top:4px}
+.lp .lp-new button:hover,.lu button:not(.lu-name,.lu-close):hover{background:rgba(255,255,255,.2)}
+.lu-open{position:relative;display:flex;align-items:center;justify-content:center;width:32px;height:32px;margin-left:4px;flex:none;border-radius:2px;background:rgba(255,255,255,.07);color:#b8bcbf;cursor:pointer}
+.lu-open:hover{background:rgba(255,255,255,.16);color:#fff}
+.lu-open svg{width:18px;height:18px}
+.lu-open b{position:absolute;top:-4px;right:-4px;min-width:16px;height:16px;padding:0 4px;box-sizing:border-box;border-radius:8px;background:#59bf40;color:#0c1408;font:700 11px/16px "Motiva Sans",Arial,sans-serif;text-align:center}
+.lu,.lu *{box-sizing:border-box}
+.lu-back{position:fixed;inset:0;z-index:8999;background:rgba(0,0,0,.55);-webkit-app-region:no-drag}
+.lu{position:fixed;inset:0;z-index:9000;margin:auto;width:min(720px,calc(100vw - 48px));height:min(680px,calc(100vh - 64px));display:flex;flex-direction:column;background:#1d2026;color:#e8e9eb;border:1px solid rgba(255,255,255,.12);border-radius:8px;box-shadow:0 12px 40px rgba(0,0,0,.6);font-size:14px;line-height:1.4;-webkit-app-region:no-drag;user-select:none}
+.lu button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;flex:none}
+.lu button:disabled{opacity:.5;cursor:default}
+.lu-head{display:flex;align-items:center;gap:12px;padding:14px 14px 12px 20px;border-bottom:1px solid rgba(255,255,255,.1)}
+.lu h2{font-size:20px;font-weight:600;margin:0;color:#fff}
+.lu-head span{margin-left:auto;color:#a9afb8;font-size:13px;text-align:right}
+.lu-close{padding:8px;border-radius:5px}
+.lu-close:hover{background:rgba(255,255,255,.1)!important}
+.lu-close svg{display:block;width:16px;height:16px}
+.lu-rows{flex:1;overflow-y:auto;padding:4px 20px 20px}
+.lu h3{display:flex;gap:8px;margin:18px 0 4px;font-size:14px;font-weight:600;color:#fff}
+.lu h3 span,.lu-text{color:#a9afb8;font-weight:400}
+.lu-row{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:12px;align-items:center;padding:8px 0}
+.lu-row>img,.lu-row>i{width:32px;height:32px;border-radius:4px;background:#2b3038;display:block}
+.lu .lu-name{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;padding:0;font-weight:600;color:#fff}
+.lu button.lu-name:hover{text-decoration:underline}
+.lu-text{font-size:13px;overflow-wrap:anywhere}
+.lu-fine{margin:0;padding:28px 0 8px;font-size:16px;color:#fff}
+.lu-open:focus-visible,.lu :focus-visible{outline:2px solid #fff;outline-offset:2px}
 .lp :focus-visible,.lp-big :focus-visible{outline:2px solid #fff;outline-offset:2px}
 .lp-big{position:fixed;inset:0;z-index:9000;background:rgba(0,0,0,.9);display:flex;align-items:center;justify-content:center;gap:12px;color:#fff;-webkit-app-region:no-drag}
 .lp-big img{max-width:calc(100vw - 180px);max-height:calc(100vh - 80px);object-fit:contain}
@@ -351,7 +538,8 @@ function enlarge(doc, shots, at) {
   box.lastChild.focus();
 }
 
-function build(doc, launcher, d) {
+function build(doc, key, d) {
+  const launcher = key.split(":")[0];
   const L = LAUNCHERS[launcher];
   const date = (time) => new Date(time * 1000).toLocaleDateString(locale(), { day: "numeric", month: "long", year: "numeric" });
   const block = (title, ...c) => el(doc, "section", {}, el(doc, "h2", {}, title), ...c);
@@ -383,6 +571,7 @@ function build(doc, launcher, d) {
   ];
   const tags = list(d.tags).map((id) => window.appStore.GetLocalizationForStoreTag?.(id)).filter((name) => typeof name === "string" && name);
   const side = el(doc, "aside", { class: "lp-side" },
+    el(doc, "div", { class: "lp-update", "data-key": key }, hint(doc, key)),
     el(doc, "dl", {}, ...facts.filter((f) => f[1]).map(([k, v]) => el(doc, "div", {}, el(doc, "dt", {}, k), el(doc, "dd", {}, v)))),
     L.hint && el(doc, "p", { class: "lp-quiet" }, t(L.hint)),
     tags.length > 0 && el(doc, "div", { class: "lp-tags" }, ...tags.map((name) => el(doc, "span", {}, name))),
@@ -407,10 +596,53 @@ function notice(doc, panel) {
 function attach(popup) {
   const win = popup.window, doc = win?.document;
   if (!doc || win.__launcher) return;
-  const place = api.findClassModule((m) => m.AppDetailsOverviewPanel && m.InnerContainer);
-  if (!place) return console.warn("[Launcher] Game page not found in this Steam version");
   win.__launcher = true;
   doc.head.append(el(doc, "style", {}, PAGE_CSS));
+  const soon = [updatesButton(doc), gamePage(doc)].filter(Boolean);
+  // Steam changes its window all the time, so look at most every 50 ms.
+  let timer;
+  new win.MutationObserver(() => (timer ??= setTimeout(() => { timer = undefined; soon.forEach((f) => f()); }, 50))).observe(doc.body, { childList: true, subtree: true });
+  soon.forEach((f) => f());
+}
+
+/** Button for the overview of updates next to "Home", with the number of updates. */
+function updatesButton(doc) {
+  const home = api.findClassModule((m) => m.CollectionsButton);
+  if (!home) return console.warn("[Launcher] Place for the updates button not found in this Steam version");
+  let close = null;
+  const toggle = () => (close ? close() : (close = showUpdates(doc, () => (close = null))));
+  const count = () => {
+    const button = doc.querySelector(".lu-open");
+    if (!button) return;
+    const n = overall().filter((g) => g.group === "update").length;
+    if (button.dataset.count === String(n)) return;
+    button.dataset.count = n;
+    button.title = n === 1 ? t("1 update") : n ? t("{} updates", n) : t("Updates");
+    button.setAttribute("aria-label", button.title);
+    button.replaceChildren(svg(doc, ARROW), ...(n ? [el(doc, "b", {}, String(n))] : []));
+  };
+  const refresh = () => {
+    count();
+    for (const place of doc.querySelectorAll(".lp-update")) place.replaceChildren(hint(doc, place.dataset.key));
+  };
+  watchers.add(refresh);
+  // Steam's own updates come and go without a check.
+  const every = setInterval(count, 5000);
+  doc.defaultView.addEventListener("unload", () => { watchers.delete(refresh); clearInterval(every); close?.(); });
+  return () => {
+    const place = doc.querySelector(`.${home.CollectionsButton}`);
+    if (!place || place.parentElement.querySelector(":scope > .lu-open")) return;
+    place.after(el(doc, "div", {
+      class: "lu-open", role: "button", tabindex: "0", onclick: toggle,
+      onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); toggle(); } },
+    }));
+    count();
+  };
+}
+
+function gamePage(doc) {
+  const place = api.findClassModule((m) => m.AppDetailsOverviewPanel && m.InnerContainer);
+  if (!place) return console.warn("[Launcher] Game page not found in this Steam version");
   const draw = () => {
     const id = Number(/\/library\/app\/(\d+)/.exec(window.MainWindowBrowserManager?.m_lastLocation?.pathname ?? "")?.[1] ?? 0);
     const key = id && Object.keys(saved).find((k) => saved[k].id === id && k.startsWith(slot("")))?.slice(slot("").length);
@@ -446,20 +678,16 @@ function attach(popup) {
         column.append(beside);
       }
     } else panel.after(box);
-    const launcher = key.split(":")[0];
     about(name).catch((e) => {
       console.warn("[Launcher] Details about", name, e);
       return { offline: true };
     }).then((d) => {
-      const [main, side] = build(doc, launcher, d);
+      const [main, side] = build(doc, key, d);
       box.replaceChildren(main);
       (beside ?? box).append(side);
     });
   };
-  // Steam changes its window all the time, so look at most every 50 ms.
-  let timer;
-  new win.MutationObserver(() => (timer ??= setTimeout(() => { timer = undefined; draw(); }, 50))).observe(doc.body, { childList: true, subtree: true });
-  draw();
+  return draw;
 }
 
 function pages() {
@@ -590,6 +818,8 @@ async function start() {
     pages();
     await wait(3000);
     await sync();
+    check();
+    setInterval(check, 3 * 3600000);
   });
 }
 
