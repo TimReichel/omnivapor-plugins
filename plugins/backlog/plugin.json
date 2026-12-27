@@ -2,6 +2,6 @@
   "name": "backlog",
   "common_name": "Backlog",
   "description": "Mark games as to play, playing or done, with notes of your own.",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "useBackend": false
 }
