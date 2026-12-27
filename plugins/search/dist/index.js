@@ -5,10 +5,10 @@ const api = omnivapor.api;
 // The texts are in English in the code. Steam in German gets these.
 const GERMAN = {
   "Search": "Suche", "Search games, collections and pages": "Spiele, Sammlungen und Seiten suchen",
-  "Play": "Spielen", "Show": "Zeigen", "Open": "Öffnen", "Show game": "Spiel zeigen", "Not installed": "Nicht installiert", "Collection": "Sammlung",
+  "Play": "Spielen", "Open": "Öffnen", "Show game": "Spiel zeigen", "Not installed": "Nicht installiert", "Collection": "Sammlung",
   "Recently played": "Zuletzt gespielt", "Results": "Treffer", "Search the store for “{}”": "Im Shop nach „{}“ suchen", "Store": "Shop",
   "Library": "Bibliothek", "Downloads": "Downloads", "Settings": "Einstellungen", "Friends": "Freunde", "Screenshots": "Screenshots",
-  "Big Picture": "Big Picture", "Steam page": "Steam-Seite", "Playing": "Läuft",
+  "Big Picture": "Big Picture", "Steam page": "Steam-Seite",
 };
 let german = false;
 const t = (text, value) => ((german && GERMAN[text]) || text).replace("{}", () => value);
@@ -99,7 +99,7 @@ const PAGES = [
 function collect() {
   const all = (window.appStore?.allApps ?? []).filter(isGame).map((app) => ({ kind: "game", app, name: app.display_name, last: app.rt_last_time_played ?? 0, there: isThere(app) }));
   for (const c of window.collectionStore?.userCollections ?? []) {
-    if (c.displayName) all.push({ kind: "collection", name: c.displayName, go: () => api.Navigation.Navigate(`/library/collection/${c.id}`) });
+    if (c.displayName) all.push({ kind: "collection", name: c.displayName, go: () => api.Navigation.Navigate(`/library/collection/${encodeURIComponent(c.id)}`) });
   }
   for (const [name, go] of PAGES) {
     all.push({ kind: "page", name: t(name), go });

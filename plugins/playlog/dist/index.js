@@ -68,6 +68,9 @@
     });
   }
 
+  // Games, demos and ones added by hand. Programs such as Wallpaper Engine run all day and would only get in the way.
+  const isGame = (a) => a?.app_type === 1 || a?.app_type === 8 || a?.app_type === 1073741824;
+
   let open = new Map(); // app number -> key of its session
   /** Moves the sessions of the running games on. `apps`: [{ appid, display_name }] */
   function look(apps, now = Date.now()) {
@@ -213,7 +216,7 @@
     await App.WaitForServicesInitialized();
     german = (await SteamClient.Settings.GetCurrentLanguage().catch(() => null)) === "german";
     sessions = (await within(api.pluginConfig.getAll(NAME), 15000)) ?? {};
-    const tick = () => look([...(window.SteamUIStore?.RunningApps ?? [])].filter((a) => a?.appid));
+    const tick = () => look([...(window.SteamUIStore?.RunningApps ?? [])].filter(isGame));
     if (!window.SteamUIStore?.RunningApps) console.warn("[Play log] Not found in this Steam version: running games");
     tick();
     setInterval(tick, EVERY);

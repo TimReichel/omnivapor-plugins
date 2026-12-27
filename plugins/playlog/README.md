@@ -4,6 +4,7 @@ Adds "Play log" to the Steam menu below "Library": when you played what.
 
 - Hours per day and week, with a look back at earlier weeks.
 - The games of the week and every session with its start and end.
+- Games and demos count, programs from Steam do not.
 - Games from other launchers count as well, as long as they are started from the Steam library.
 
 It records from the moment it is switched on, while Steam and Omnivapor are running. Steam does not hand out earlier sessions. For whole years there is [Recap](../recap/README.md).

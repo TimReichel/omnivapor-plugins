@@ -27,14 +27,17 @@
     pick: ["Tick the games you want to remove.", "Hake die Spiele an, die weg sollen."],
     picked: [(g, s) => `${g} selected, frees up ${s}`, (g, s) => `${g} ausgewählt, macht ${s} frei`],
     remove: ["Uninstall", "Deinstallieren"],
+    sure: [(g) => `Uninstall ${g}?`, (g) => `${g} deinstallieren?`],
+    frees: [(s) => `This frees up ${s}. The games stay in your library and can be installed again.`, (s) => `Das macht ${s} frei. Die Spiele bleiben in deiner Bibliothek und lassen sich wieder installieren.`],
+    cancel: ["Cancel", "Abbrechen"],
     clear: ["Clear selection", "Auswahl aufheben"],
     open: [(n) => `Show ${n}`, (n) => `${n} zeigen`],
     loading: ["Looking through your drives", "Deine Laufwerke werden durchgesehen"],
     failed: ["Steam did not return the drives.", "Steam hat die Laufwerke nicht geliefert."],
     retry: ["Try again", "Nochmal versuchen"],
     note: [
-      "Steam asks once more before it uninstalls. Saved games outside the game folder and in the Steam Cloud stay. Games from other launchers are not listed, because Steam does not know their size.",
-      "Steam fragt vor dem Deinstallieren noch einmal nach. Spielstände außerhalb des Spielordners und in der Steam Cloud bleiben. Spiele aus anderen Launchern fehlen hier, weil Steam ihre Größe nicht kennt.",
+      "Saved games outside the game folder and in the Steam Cloud stay. Games from other launchers are not listed, because Steam does not know their size.",
+      "Spielstände außerhalb des Spielordners und in der Steam Cloud bleiben. Spiele aus anderen Launchern fehlen hier, weil Steam ihre Größe nicht kennt.",
     ],
   };
   const t = (key, ...values) => {
@@ -72,10 +75,10 @@
       free: bytes(f.nFreeSpace),
       games: (f.vecApps ?? []).flatMap((a) => {
         const app = overview(a.nAppID);
-        if (app?.app_type !== 1) return [];
+        if (app?.app_type !== 1 && app?.app_type !== 8) return []; // games and demos
         return [{
           appid: a.nAppID, folder: f.nFolderIndex, app, name: app.display_name,
-          size: bytes(a.nUsedSize) + bytes(a.nDLCSize) + bytes(a.nWorkshopSize) + bytes(a.nStagedSize),
+          size: bytes(a.nUsedSize), // with DLC and workshop
           last: app.rt_last_time_played || 0, minutes: app.minutes_playtime_forever || 0, done: marks[a.nAppID]?.s === "done",
         }];
       }),
@@ -124,6 +127,13 @@
 .cu-foot{border-top:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.05)}
 .cu-foot>div{max-width:1000px;margin:0 auto;padding:12px 32px;min-height:59px;display:flex;align-items:center;gap:12px}
 .cu-foot span{flex:1}
+.cu-back{position:absolute;inset:0;z-index:1;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6)}
+.cu-ask{width:min(480px,calc(100% - 48px));max-height:calc(100% - 48px);display:flex;flex-direction:column;gap:14px;padding:22px 24px;border-radius:10px;background:#1d2026;color:#e8e9eb;border:1px solid rgba(255,255,255,.12);box-shadow:0 16px 56px rgba(0,0,0,.65)}
+.cu-ask :is(h2,p,ul){margin:0;padding:0}
+.cu-ask h2{font-size:18px;font-weight:700;color:#fff}
+.cu-ask ul{list-style:none;overflow-y:auto;min-height:0}
+.cu-ask li{display:flex;justify-content:space-between;gap:16px;padding:4px 0}
+.cu-does{display:flex;justify-content:flex-end;gap:8px}
 .cu .cu-go{background:#c23b32;color:#fff;font-weight:600}
 .cu .cu-go:hover{background:#d44a40}
 `;
@@ -152,6 +162,37 @@
       h("div", { className: "cu-dim cu-num" }, t("onDrive", t("games", number(drive.games.length)), size(own))));
   }
 
+  /** The question before anything is removed. Steam itself does not ask any more after this call. */
+  function Question({ games, close }) {
+    const box = useRef(null);
+    useEffect(() => {
+      const before = box.current.ownerDocument.activeElement;
+      box.current.querySelector("button").focus();
+      return () => before?.focus?.({ preventScroll: true });
+    }, []);
+    const remove = () => {
+      // "0" is this PC, true: the user has confirmed it.
+      window.SteamClient.Installs.OpenUninstallWizard(games.map((g) => g.appid), "0", true);
+      close(true);
+    };
+    const key = (e) => {
+      e.stopPropagation(); // Steam listens for keys in the whole window
+      if (e.key === "Escape") close(false);
+      if (e.key !== "Tab") return;
+      // Only the two buttons can be reached.
+      e.preventDefault();
+      const [a, b] = box.current.querySelectorAll("button");
+      (box.current.ownerDocument.activeElement === a ? b : a).focus();
+    };
+    const title = t("sure", games.length === 1 ? games[0].name : t("games", number(games.length)));
+    return h("div", { className: "cu-back", onClick: (e) => e.target === e.currentTarget && close(false) },
+      h("div", { className: "cu-ask", role: "alertdialog", "aria-modal": true, "aria-label": title, ref: box, onKeyDown: key },
+        h("h2", null, title),
+        games.length > 1 && h("ul", null, games.map((g) => h("li", { key: `${g.folder} ${g.appid}` }, h("span", null, g.name), h("span", { className: "cu-dim cu-num" }, size(g.size))))),
+        h("p", null, t("frees", size(games.reduce((n, g) => n + g.size, 0)))),
+        h("div", { className: "cu-does" }, button(t("cancel"), () => close(false)), button(t("remove"), remove, { className: "cu-go" }))));
+  }
+
   // Kept when the page is left for a moment.
   let kept = { filter: "all", sort: "size" };
 
@@ -159,6 +200,7 @@
     const [state, setState] = useState(null);
     const [{ filter, sort }, setView] = useState(kept);
     const [picked, setPicked] = useState(() => new Set());
+    const [asked, ask] = useState(null); // the games the question is about
     const [round, again] = useReducer((n) => n + 1, 0);
     const alive = useRef(true);
     const view = (part) => setView((kept = { filter, sort, ...part }));
@@ -185,8 +227,6 @@
       if (!next.delete(appid)) next.add(appid);
       return next;
     });
-    // Steam shows its own question first. false: do not confirm it for the user.
-    const remove = () => window.SteamClient.Installs.OpenUninstallWizard(chosen.map((g) => g.appid), false);
 
     const row = (g) => h("label", { key: `${g.folder} ${g.appid}`, className: `cu-game${picked.has(g.appid) ? " on" : ""}`, "data-app": g.appid },
       h("input", { type: "checkbox", checked: picked.has(g.appid), onChange: () => toggle(g.appid), "aria-label": g.name }),
@@ -217,7 +257,8 @@
       state?.drives && h("div", { className: "cu-foot" }, h("div", null,
         h("span", { role: "status", className: chosen.length ? "cu-num" : "cu-dim" }, chosen.length ? t("picked", t("games", number(chosen.length)), size(chosen.reduce((n, g) => n + g.size, 0))) : t("pick")),
         chosen.length > 0 && button(t("clear"), () => setPicked(new Set())),
-        chosen.length > 0 && button(t("remove"), remove, { className: "cu-go" }))));
+        chosen.length > 0 && button(t("remove"), () => ask(chosen), { className: "cu-go" }))),
+      asked && h(Question, { games: asked, close: (done) => { ask(null); if (done) setPicked(new Set()); } }));
   }
 
   const start = async () => {
