@@ -1,0 +1,7 @@
+{
+  "name": "recap",
+  "common_name": "Recap",
+  "description": "Looks back at a year of playing: hours by month and game, streaks and the rarest achievements.",
+  "version": "1.0.0",
+  "useBackend": false
+}
