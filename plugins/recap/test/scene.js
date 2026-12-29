@@ -3,6 +3,8 @@
 (async () => {
   const { pack, year, names, ids, unlocked } = recapTest, now = new Date().getFullYear();
   const apps = ids.map((appid, i) => ({ appid, display_name: names[i] }));
+  // The games from other launchers in playlog.json. Diablo IV is missing on purpose: it was removed from Steam.
+  apps.push({ appid: 2670424265, display_name: "Escape from Tarkov" }, { appid: 2431462990, display_name: "Rocket League®" });
   const find = (id) => apps.find((a) => a.appid == id) ?? null;
   appStore.GetAppOverviewByAppID = find;
   const picture = (a, w, h) => "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="${w}" height="${h}" fill="hsl(${a.appid % 360} 45% 32%)"/><circle cx="${w * 0.7}" cy="${h * 0.4}" r="${h * 0.3}" fill="hsl(${a.appid % 360} 55% 48%)"/></svg>`);
