@@ -82,6 +82,28 @@ new Function(fs.readFileSync(path.join(__dirname, "../dist/index.js"), "utf8"))(
   assert.deepStrictEqual(old.months[4].games.map((g) => [g.appid, g.seconds]), [[1, 300], [2, 200]]);
   assert.deepStrictEqual(old.games.map((g) => [g.appid, g.seconds]), [[1, 300], [2, 200], [3, 100]]);
 
+  // Games from other launchers come from Play log.
+  const at = (...d) => new Date(...d).getTime(), EPIC = 2431462990, AGAIN = 2431462999;
+  const log = { launchers: new Map([[AGAIN, "Epic Games"]]), sessions: [
+    { a: AGAIN, n: "Rocket League", s: at(2025, 5, 1, 10), e: at(2025, 5, 1, 11) }, // added to Steam again, new number
+    { a: EPIC, n: "Rocket League", s: at(2025, 0, 31, 23), e: at(2025, 1, 1, 2) }, // past the end of the month
+    { a: 2670424265, n: "Escape from Tarkov", s: at(2025, 11, 31, 22), e: at(2026, 0, 1, 1) }, // past the end of the year
+    { a: ids[0], n: "Steam game", s: at(2025, 5, 2, 10), e: at(2025, 5, 2, 20) }, // Steam has counted this one
+  ] };
+  const both = plugin.withLog(2025, data, log), H = 3600;
+  assert.deepStrictEqual([both.others, both.seconds - data.seconds, both.sessions - data.sessions, both.steam.seconds], [6 * H, 6 * H, 3, data.seconds]);
+  assert.deepStrictEqual([0, 1, 5, 11].map((m) => both.months[m].seconds - data.months[m].seconds), [H, 2 * H, H, 2 * H]);
+  const league = both.games.filter((g) => g.name === "Rocket League");
+  assert.deepStrictEqual(league.map((g) => [g.appid, g.seconds, g.sessions, g.launcher]), [[AGAIN, 4 * H, 2, "Epic Games"]]);
+  assert.strictEqual(both.games.length, data.games.length + 2);
+  assert(both.games.every((g, i, l) => !i || l[i - 1].seconds >= g.seconds));
+  await plugin.loadRarest({ ...both, year: 2024 }); // Steam is only asked about its own games, see the check above
+
+  const only = plugin.withLog(2026, null, log); // nothing on Steam in that year
+  assert.deepStrictEqual([only.seconds, only.sessions, only.steam.seconds, only.months[0].games[0].launcher], [H, 0, 0, "Other launcher"]);
+  assert.strictEqual(plugin.withLog(2024, null, log), null);
+  assert.strictEqual(plugin.withLog(2025, data, null).seconds, data.seconds);
+
   assert.throws(() => plugin.decode(new Uint8Array([10, 5, 1]), {}), /too early/);
   console.log("ok");
 })().catch((e) => (console.error(e), process.exit(1)));

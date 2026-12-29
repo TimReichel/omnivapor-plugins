@@ -6,6 +6,7 @@ Adds "Recap" to the Steam menu below "Library": a look back at a year of playing
 - Hours by month. A click on a month shows what was played in it.
 - All games of the year with their hours, and the ones played for the first time.
 - The rarest achievements unlocked in the year.
+- Games from other launchers, if the plugin [Play log](../playlog/README.md) is switched on.
 
 It only reads. Nothing is published or shared.
 
@@ -16,6 +17,15 @@ Steam's own year in review (`SaleFeature.GetUserYearInReview` and `GetUserYearAc
 - Up to 2023, Steam mostly sends shares instead of seconds per game. The hours are calculated from them and can be off by a few minutes.
 - Demos and games that left the library have no name any more. They are counted, but only listed as a number.
 
+## Games from other launchers
+Steam does not count them. Play log records when they ran, as long as they are started from the Steam library, for example through the plugin [Launcher](../launcher/README.md). Recap adds these hours to the total, the months and the list of games, and names the launcher.
+
+- There is nothing from before Play log was switched on.
+- Only games added to the library count from the log. For Steam's own games, Steam's numbers are used.
+- Years are compared by the hours on Steam, because the log may not cover both years completely.
+- The longest streak and the achievements only cover Steam.
+- A year appears only once Steam has a review for it, even if the log already has entries.
+
 ## Test
     node plugins/recap/test/check.js
 
@@ -23,5 +33,7 @@ Steam's own year in review (`SaleFeature.GetUserYearInReview` and `GetUserYearAc
 
     cat ../../plugins/recap/test/data.js ../../plugins/recap/test/scene.js > /tmp/scene.js
     node command.cjs ev @/tmp/scene.js
+
+For games from other launchers, copy `test/playlog.json` and `test/launcher.json` to `plugin-data` in the settings folder first and start Omnivapor with the plugins `playlog` and `launcher` as well.
 
 No build step: `dist/index.js` is the source.

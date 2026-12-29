@@ -19,6 +19,10 @@
     more: [(n, y) => `${n} more than in ${y}`, (n, y) => `${n} mehr als ${y}`],
     less: [(n, y) => `${n} less than in ${y}`, (n, y) => `${n} weniger als ${y}`],
     before: [(n, y) => `${n} in ${y}`, (n, y) => `${n} im Jahr ${y}`],
+    onSteam: ["on Steam", "auf Steam"],
+    beforeOnSteam: [(n, y) => `${n} on Steam in ${y}`, (n, y) => `${n} auf Steam im Jahr ${y}`],
+    others: [(n) => `${n} of it in games from other launchers`, (n) => `${n} davon in Spielen aus anderen Launchern`],
+    other: ["Other launcher", "Anderer Launcher"],
     perDay: ["on average per day", "im Schnitt pro Tag"],
     sessions: ["game starts", "Spielstarts"],
     streak: ["days in a row", "Tage am Stück"],
@@ -43,8 +47,16 @@
     failed: ["Steam did not return the year.", "Steam hat das Jahr nicht geliefert."],
     retry: ["Try again", "Nochmal versuchen"],
     note: [
-      "The numbers come from Steam. Steam stops counting around the middle of December, so the last days of the year are missing. Games from other launchers and time spent offline may be missing too.",
-      "Die Zahlen kommen von Steam. Steam zählt nur bis etwa Mitte Dezember, die letzten Tage des Jahres fehlen also. Spiele aus anderen Launchern und offline gespielte Zeit können ebenfalls fehlen.",
+      "The numbers for Steam games come from Steam. Steam stops counting around the middle of December, so the last days of the year are missing. Time spent offline may be missing too.",
+      "Die Zahlen zu Steam-Spielen kommen von Steam. Steam zählt nur bis etwa Mitte Dezember, die letzten Tage des Jahres fehlen also. Offline gespielte Zeit kann ebenfalls fehlen.",
+    ],
+    logged: [
+      (d) => `Games from other launchers are counted by the plugin Play log${d ? `, since ${d}` : ""}. The days in a row and the achievements only cover Steam.`,
+      (d) => `Spiele aus anderen Launchern zählt das Plugin Play log${d ? `, seit dem ${d}` : ""}. Die Tage am Stück und die Achievements gelten nur für Steam.`,
+    ],
+    unlogged: [
+      "Games from other launchers are missing. Switch on the plugin Play log to count them from then on.",
+      "Spiele aus anderen Launchern fehlen. Schalte das Plugin Play log ein, dann zählen sie ab diesem Zeitpunkt mit.",
     ],
   };
   const t = (key, ...values) => {
@@ -159,13 +171,14 @@
 
   const OK = 1, INVALID = 8; // Steam answers 8 for years without a review.
   const FIRST = 2022;
-  /** The days Steam counts: until December 14, in a running year until today. */
-  const countedDays = (year) => Math.max(1, Math.ceil((Math.min(Date.now(), Date.UTC(year, 11, 15)) - Date.UTC(year, 0)) / 864e5));
+  const daysUntil = (year, end) => Math.max(1, Math.ceil((Math.min(Date.now(), end) - Date.UTC(year, 0)) / 864e5));
+  /** Seconds per day. Steam counts until December 14, Play log the whole year, both in a running year until today. */
+  const perDay = (year, steam, others = 0) => steam / daysUntil(year, Date.UTC(year, 11, 15)) + others / daysUntil(year, Date.UTC(year + 1, 0));
   const overview = (appid) => window.appStore.GetAppOverviewByAppID(appid);
 
-  /** Turns Steam's answer into what the page shows. Returns null if nothing was played. */
-  function shape(year, play) {
-    if (!play?.total?.seconds) return null;
+  /** Turns Steam's answer into what the page shows. Returns null if nothing was played, unless `empty` is set. */
+  function shape(year, play, empty = false) {
+    if (!play?.total?.seconds && !empty) return null;
     const games = new Map();
     const game = (appid) => games.get(appid) ?? games.set(appid, { appid, seconds: 0, sessions: 0, fresh: false }).get(appid);
     const months = Array.from({ length: 12 }, (_, i) => ({ start: Date.UTC(year, i) / 1000, seconds: 0, games: [] }));
@@ -217,7 +230,7 @@
   /** The unlocked achievements of the year that the fewest players have. */
   const loadRarest = (data) =>
     remember(rarest, data.year, async () => {
-      const { result, fields } = await ask("GetUserYearAchievements", data.year, data.games.map((g) => g.appid));
+      const { result, fields } = await ask("GetUserYearAchievements", data.year, data.games.filter((g) => !g.launcher).map((g) => g.appid));
       if (result !== OK) throw new Error(`GetUserYearAchievements: ${result}`);
       const open = fields.filter(([n]) => n === 1).map(([, b]) => decode(b, UNLOCKED)).filter((g) => g.list?.length);
       const transport = window.appAchievementProgressCache.m_CMInterface.GetServiceTransport();
@@ -250,6 +263,60 @@
       return list;
     });
 
+  // ---- Games from other launchers
+  // Steam does not count them, but the plugin Play log records when they ran: { a: app number, n: name, s: start, e: end }.
+
+  const LAUNCHERS = { epic: "Epic Games", ubisoft: "Ubisoft Connect", ea: "EA app", battlestate: "Battlestate Games", battlenet: "Battle.net", riot: "Riot Games" };
+  // Steam numbers games that were added to the library by hand (or by the plugin Launcher) from here on.
+  const ADDED = 2 ** 31;
+
+  /** What another plugin has saved, null if it is not switched on. */
+  const savedBy = (plugin) =>
+    Promise.race([api.pluginConfig.getAll(plugin), new Promise((_, no) => setTimeout(() => no(new Error("no answer")), 5000))]).then((all) => all ?? {}, () => null);
+
+  /** { sessions, since, launchers: app number -> launcher }, null without Play log. Read anew each time, because it grows. */
+  async function loadLog() {
+    const [log, entries] = await Promise.all([savedBy("playlog"), savedBy("launcher")]);
+    if (!log) return null;
+    const sessions = Object.values(log);
+    // The plugin Launcher saves its games as "<account>|<launcher>:<game>".
+    const launchers = new Map(Object.entries(entries ?? {}).map(([key, e]) => [e?.id, LAUNCHERS[key.split("|").pop().split(":")[0]]]));
+    return { sessions, since: sessions.reduce((n, s) => Math.min(n, s.s), Infinity), launchers };
+  }
+
+  /** Adds the games from other launchers to a year from Steam. `data` is null if nothing was played on Steam. */
+  function withLog(year, data, log) {
+    const months = Array.from({ length: 12 }, () => new Map()), whole = new Map();
+    let seconds = 0, sessions = 0;
+    // Oldest first: a game that was added to Steam again has a new number, and the newest one counts.
+    for (const s of (log?.sessions ?? []).filter((s) => s.a >= ADDED).sort((a, b) => a.s - b.s)) {
+      months.forEach((month, i) => {
+        const from = new Date(year, i).getTime(), to = new Date(year, i + 1).getTime();
+        const played = (Math.min(s.e, to) - Math.max(s.s, from)) / 1000;
+        if (played <= 0) return;
+        const start = s.s >= from ? 1 : 0;
+        for (const list of [month, whole]) {
+          const g = list.get(s.n) ?? list.set(s.n, { seconds: 0, sessions: 0, fresh: false }).get(s.n);
+          Object.assign(g, { appid: s.a, name: s.n, launcher: log.launchers.get(s.a) ?? t("other"), seconds: g.seconds + played, sessions: g.sessions + start });
+        }
+        seconds += played;
+        sessions += start;
+      });
+    }
+    if (!data && !seconds) return null;
+    data ??= shape(year, { total: { seconds: 0 } }, true);
+    const join = (games, more) => [...games, ...more.values()].sort((a, b) => b.seconds - a.seconds);
+    return {
+      ...data,
+      steam: { seconds: data.seconds, sessions: data.sessions },
+      others: seconds,
+      seconds: data.seconds + seconds,
+      sessions: data.sessions + sessions,
+      games: join(data.games, whole),
+      months: data.months.map((m, i) => ({ ...m, seconds: m.seconds + [...months[i].values()].reduce((n, g) => n + g.seconds, 0), games: join(m.games, months[i]) })),
+    };
+  }
+
   // ---- Interface
 
   const CSS = `
@@ -272,6 +339,7 @@
 .rc-hero{padding:104px 0 0;text-shadow:0 1px 14px rgba(0,0,0,.65)}
 .rc-hero strong{display:block;font-size:clamp(48px,8vw,88px);line-height:1;font-weight:800;color:#fff;letter-spacing:-.02em}
 .rc-hero p{margin:12px 0 0;font-size:18px;color:#fff}
+.rc-hero .rc-others{margin-top:2px}
 .rc-facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:24px;margin:36px 0 0;padding:0}
 .rc-facts dd{margin:0}
 .rc-facts dd.rc-num{order:-1;font-size:28px;font-weight:700;line-height:1.2;color:#fff}
@@ -290,9 +358,12 @@
 .rc-chart.picked .rc-month:not(.on) i{opacity:.4}
 .rc .rc-month.on{background:rgba(255,255,255,.07);color:#fff}
 .rc .rc-game{display:grid;grid-template-columns:104px minmax(0,1fr) 84px;gap:18px;align-items:center;width:calc(100% + 24px);margin:0 -12px;padding:9px 12px;text-align:left;background:none;border-radius:10px}
-.rc .rc-game:hover{background:rgba(255,255,255,.07)}
+.rc .rc-game:disabled{cursor:default}
+.rc .rc-game:hover:enabled{background:rgba(255,255,255,.07)}
 .rc-head{width:104px;height:49px;border-radius:6px;object-fit:cover;background:rgba(255,255,255,.06);display:block}
 .rc-name{font-weight:600;font-size:15px;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rc-title{display:flex;align-items:baseline;gap:10px}
+.rc-title .rc-dim{flex:none;font-size:13px}
 .rc-bar{display:block;height:6px;border-radius:0 3px 3px 0;background:var(--mark);margin-top:7px;min-width:2px}
 .rc-right{text-align:right}
 .rc-right b{display:block;color:#fff;font-weight:600}
@@ -337,8 +408,8 @@
 
   function Games({ list }) {
     const [all, setAll] = useState(false);
-    // Demos and test versions disappear from the library, their names are then unknown.
-    const known = list.filter((g) => overview(g.appid)), gone = list.length - known.length;
+    // Demos and test versions disappear from the library, their names are then unknown. Play log keeps the names.
+    const known = list.filter((g) => g.name || overview(g.appid)), gone = list.length - known.length;
     const top = Math.max(1, ...known.map((g) => g.seconds));
     const shown = all ? known : known.slice(0, 8);
     return h(
@@ -348,9 +419,9 @@
         const app = overview(g.appid);
         return h(
           "button",
-          { key: g.appid, type: "button", className: "rc-game", onClick: () => open(g.appid) },
-          h(Picture, { className: "rc-head", sources: headers(app), instead: h("div", { className: "rc-head" }) }),
-          h("div", null, h("div", { className: "rc-name" }, app.display_name), h("span", { className: "rc-bar", style: { width: `${(100 * g.seconds) / top}%` } })),
+          { key: g.appid, type: "button", className: "rc-game", disabled: !app, onClick: () => open(g.appid) },
+          h(Picture, { className: "rc-head", sources: app ? headers(app) : [], instead: h("div", { className: "rc-head" }) }),
+          h("div", null, h("div", { className: "rc-title" }, h("div", { className: "rc-name" }, app?.display_name ?? g.name), g.launcher && h("span", { className: "rc-dim" }, g.launcher)), h("span", { className: "rc-bar", style: { width: `${(100 * g.seconds) / top}%` } })),
           h("div", { className: "rc-right rc-num" }, h("b", null, time(g.seconds)), g.sessions > 0 && h("span", { className: "rc-dim" }, t("starts", number(g.sessions)))),
         );
       }),
@@ -413,16 +484,17 @@
     );
   }
 
-  function Year({ data, before }) {
+  function Year({ data, before, log }) {
     const [picked, pick] = useState(null);
     const fresh = data.games.filter((g) => g.fresh && overview(g.appid));
     const month = picked === null ? null : data.months[picked];
-    const gap = before && data.seconds - before.seconds;
-    const perDay = (d) => time(d.seconds / countedDays(d.year));
+    if (!before?.steam.seconds) before = null;
+    // Play log may not have run all the time, so years are only compared by what Steam counted.
+    const gap = before && data.steam.seconds - before.steam.seconds, mixed = data.others > 0 || before?.others > 0;
+    const than = (value) => before && t(mixed ? "beforeOnSteam" : "before", value, before.year);
     const day = { day: "numeric", month: "short" };
     const { streak } = data;
     const fact = (value, label, more) => h("div", null, h("dt", null, label), h("dd", { className: "rc-num" }, value), more && h("dd", { className: "rc-dim" }, more));
-    const old = (key) => before && t("before", number(before[key]), before.year);
     return h(
       Fragment,
       null,
@@ -430,13 +502,14 @@
         "div",
         { className: "rc-hero" },
         h("strong", null, hours(data.seconds)),
-        h("p", null, `${t("inGames", number(data.games.length))}${before ? `, ${t(gap < 0 ? "less" : "more", hours(Math.abs(gap)), before.year)}` : ""}`),
+        h("p", null, `${t("inGames", number(data.games.length))}${before ? `, ${mixed ? `${t("onSteam")} ` : ""}${t(gap < 0 ? "less" : "more", hours(Math.abs(gap)), before.year)}` : ""}`),
+        data.others > 0 && h("p", { className: "rc-others" }, t("others", time(data.others))),
       ),
       h(
         "dl",
         { className: "rc-facts" },
-        fact(perDay(data), t("perDay"), before && t("before", perDay(before), before.year)),
-        fact(number(data.sessions), t("sessions"), old("sessions")),
+        fact(time(perDay(data.year, data.steam.seconds, data.others)), t("perDay"), before && than(time(perDay(before.year, before.steam.seconds)))),
+        fact(number(data.sessions), t("sessions"), before && than(number(before.steam.sessions))),
         streak && fact(number(streak.days), t("streak"), `${date(streak.start, day)} – ${date(streak.start + (streak.days - 1) * 86400, day)}`),
         fact(number(data.achievements), t("unlocked"), data.rare > 0 && t("rare", number(data.rare))),
       ),
@@ -468,7 +541,7 @@
             }),
           ),
         ),
-      h("p", { className: "rc-note rc-dim" }, t("note")),
+      h("p", { className: "rc-note rc-dim" }, t("note"), " ", log ? t("logged", log.since < Infinity && new Date(log.since).toLocaleDateString(locale(), { day: "numeric", month: "long", year: "numeric" })) : t("unlogged")),
     );
   }
 
@@ -485,11 +558,11 @@
       let on = true;
       setState(null);
       // The year before is only for comparison, the page also works without it.
-      Promise.all([loadYear(year), year > FIRST ? loadYear(year - 1).catch(() => null) : null]).then(
-        ([data, before]) => {
+      Promise.all([loadYear(year), year > FIRST ? loadYear(year - 1).catch(() => null) : null, loadLog()]).then(
+        ([data, before, log]) => {
           if (!on) return;
           if (data === undefined && year === now && now > FIRST) return setMissing(true), setYear(now - 1);
-          setState({ data, before });
+          setState({ data: withLog(year, data ?? null, log), before: withLog(year - 1, before ?? null, log), log });
         },
         (e) => (console.error("[Recap]", e), on && setState({ failed: true })),
       );
@@ -542,6 +615,6 @@
     addMenuItem();
   };
 
-  omnivapor.register({ decode, request, shape, loadYear, loadRarest, Page });
+  omnivapor.register({ decode, request, shape, loadYear, loadRarest, withLog, Page });
   start().catch((e) => console.error("[Recap]", e));
 })();
