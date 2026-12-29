@@ -348,10 +348,10 @@
 .rc-part{margin-top:56px}
 .rc-line{display:flex;justify-content:space-between;align-items:center;gap:16px;min-height:35px}
 .rc-chart{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:4px;margin-top:14px}
-.rc .rc-month{display:grid;grid-template-rows:180px auto;gap:8px;padding:0;background:none;border-radius:4px;color:var(--dim)}
+.rc .rc-month{display:grid;grid-template-rows:auto auto;align-items:start;justify-items:stretch;gap:8px;padding:0;background:none;border-radius:4px;color:var(--dim)}
 .rc .rc-month:hover{background:rgba(255,255,255,.05)}
 .rc .rc-month:disabled{cursor:default;background:none}
-.rc-month>span:first-child{display:flex;flex-direction:column;justify-content:flex-end;align-items:center;border-bottom:1px solid rgba(255,255,255,.2)}
+.rc-month>span:first-child{height:180px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;border-bottom:1px solid rgba(255,255,255,.2)}
 .rc-month i{display:block;width:min(100% - 8px,44px);border-radius:4px 4px 0 0;background:var(--mark)}
 .rc-month b{font-weight:600;color:#fff;font-size:13px;margin-bottom:5px;visibility:hidden}
 .rc-month:is(.high,.on,:hover,:focus-visible) b{visibility:visible}
